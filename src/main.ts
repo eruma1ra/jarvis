@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Entry: `bun src/main.ts` runs the service, `setup` binds the group and creates the topics, `photo <file.jpg> [group]` sets the bot's or the group's photo.
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -57,6 +57,21 @@ async function sh(cmd: string[]) {
   const p = Bun.spawn(bin, { stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH } });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   return { code: await p.exited, out: out || err };
+}
+
+const LOCK_MS = 2 * 3_600_000; // a chat that named a ticket in the last two hours holds it
+const TAIL = 8_000_000;
+/** What a chat wrote itself lately: its text and tool calls, never the memory injected into it. */
+function said(id: string) {
+  const root = join(HOME, ".claude/projects");
+  const file = readdirSync(root).map((p) => join(root, p, `${id}.jsonl`)).find((f) => existsSync(f));
+  if (!file) return "";
+  const size = statSync(file).size, n = Math.min(size, TAIL), buf = Buffer.alloc(n), fd = openSync(file, "r");
+  readSync(fd, buf, 0, n, size - n);
+  closeSync(fd);
+  return buf.toString().split("\n").flatMap((line) => {
+    try { const m = JSON.parse(line); return m.type === "assistant" && Date.now() - Date.parse(m.timestamp) < LOCK_MS ? [JSON.stringify(m.message?.content)] : []; } catch { return []; } // the first line is cut
+  }).join("\n");
 }
 
 /** A one-shot cheap session with one tool. Gateway crons have no other door from this Mac. */
@@ -139,7 +154,10 @@ async function setup() {
   const topics = (cfg.topics ?? {}) as Topics;
   for (const [k, name] of names)
     if (!topics[k]) topics[k] = (await tg.call("createForumTopic", { chat_id: group, name })).message_thread_id;
-  for (const a of AGENTS) await tg.call("reopenForumTopic", { chat_id: group, message_thread_id: topics[a.id] }).catch(() => {}); // an open topic answers "not modified"
+  for (const a of AGENTS) { // an open or same-named topic answers "not modified"
+    await tg.call("reopenForumTopic", { chat_id: group, message_thread_id: topics[a.id] }).catch(() => {});
+    await tg.call("editForumTopic", { chat_id: group, message_thread_id: topics[a.id], name: a.title }).catch(() => {});
+  }
   for (const k of Object.keys(topics).filter((x) => !names.some(([n]) => n === x))) { // a removed agent: its topic closes, its messages stay
     await tg.call("closeForumTopic", { chat_id: group, message_thread_id: topics[k] }).catch((e) => console.log(`Тема ${k}: ${e}`));
     delete topics[k];
@@ -178,7 +196,7 @@ async function run() {
   const tg = telegram(token(), () => cfg.groupId!);
   const app = createApp({
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), log,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), said, log,
     papercuts: () => existsSync(PAPERCUTS) && statSync(PAPERCUTS).size > 0,
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
@@ -190,7 +208,7 @@ async function run() {
   setTimeout(alertsTick, 60_000);
   setInterval(alertsTick, 3_600_000);
   setInterval(() => app.papercutsOnce().catch((e) => log("papercuts", String(e))), 86_400_000);
-  const ticketsTick = () => app.ticketsOnce().catch((e) => log("tickets", String(e)));
+  const ticketsTick = () => { app.sweepOnce().catch((e) => log("sweep", String(e))); return app.ticketsOnce().catch((e) => log("tickets", String(e))); };
   setTimeout(ticketsTick, 90_000);
   setInterval(ticketsTick, 900_000);
   await app.poll();

@@ -1,0 +1,29 @@
+#!/bin/bash
+# gh for Jarvis sessions, first on their PATH. It sees the real argv, so quoting, scripts and other languages cannot hide
+# a call from it. What only his button may do stops here. JARVIS_OK is set by the service after his press on a card.
+REAL=/opt/homebrew/bin/gh
+stop() { echo "Jarvis: $1" >&2; exit 126; }
+shopt -s nocasematch # gh takes `-X post` as well
+args=("$@"); words=()
+for ((i = 0; i < ${#args[@]} && ${#words[@]} < 2; i++)); do
+  case "${args[i]}" in
+    -R|--repo|--hostname) i=$((i + 1)) ;;
+    -*) ;;
+    *) words+=("${args[i]}") ;;
+  esac
+done
+all=" $* "
+case "${words[*]}" in
+  "pr merge"|"pr ready"|"pr close"|"pr reopen") stop "это делает только Элимир кнопкой в Telegram." ;;
+  "pr create"|"pr new") [[ "$all" == *" --draft "* || "$all" == *" -d "* ]] || stop "PR открывай только драфтом: gh pr create --draft." ;;
+  "pr comment"|"pr review"|"issue comment"|"issue create"|"issue close"|"issue edit"|"issue reopen") [ -n "${JARVIS_OK:-}" ] || stop "это уходит от его имени: нужна его кнопка, вызывай gh прямой командой, служба покажет карточку." ;;
+  "repo delete"|"repo edit"|"repo archive"|"repo rename"|"repo create"|"secret set"|"secret delete"|"variable set"|"release create"|"release delete"|"workflow run"|"workflow enable"|"workflow disable") stop "это меняет репозиторий: только Элимир." ;;
+  api*)
+    case "$all" in
+      *enqueuePullRequest*|*enablePullRequestAutoMerge*|*mergePullRequest*|*markPullRequestReadyForReview*|*createPullRequest*|*mergeBranch*|*/merge\ *|*/merges\ *) stop "это делает только Элимир кнопкой в Telegram." ;;
+    esac
+    if [ -z "${JARVIS_OK:-}" ] && { [[ "$all" =~ \ (-X|--method)[=\ ]?(POST|PUT|PATCH|DELETE)\  ]] || [[ "$all" == *mutation* ]] || { [[ "$all" != *" graphql "* ]] && [[ "$all" =~ \ (-f|--field|--raw-field|--input) ]]; }; }; then
+      stop "gh api на запись: только через карточку."
+    fi ;;
+esac
+exec "$REAL" "$@"

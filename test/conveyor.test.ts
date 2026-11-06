@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { board, bucket, decide, gateOf, moves, prCard, tick, type Pr } from "../src/conveyor";
+import { board, bucket, canBypass, decide, gateOf, moves, prCard, tick, type Pr } from "../src/conveyor";
 
 const pr = (o: Partial<Pr> = {}): Pr => ({
   url: "https://github.com/xsolla/ai-task-factory/pull/1", repo: "xsolla/ai-task-factory", number: 1, title: "t", isDraft: false,
@@ -126,7 +126,19 @@ test("card: what it is, where it stands, what to press", () => {
   expect(c({ mergeable: "CONFLICTING" }).text).toContain("Конфликт с базой");
   expect(c({ ci: "FAILURE", gate: "fail", red: ["lint"] }).text).toContain("Красные: lint");
   expect(labels(c({ isInMergeQueue: true }))[0]).toBe("🔁 Ревью");
-  expect(c({ state: "running" }).text).toContain("Ждём ревью и тесты");
+  expect(c({ state: "running" }).text).toContain("Идёт ревью");
+  expect(c({ state: "fixing" }).text).toContain("Codex чинит");
+  expect(c({ state: "none" }).text).toContain("Ревью скоро запустится");
+  expect(c({ state: "error", jobFailed: true }).text).toContain("Ревью упало");
+  expect(labels(c({ state: "error", jobFailed: true }))).not.toContain("🛠 Починить");
+  expect(c({ state: "ask", ask: "Менять API?" }).text).toContain("Codex спрашивает: Менять API?");
+  expect(c({ reviewDecision: "CHANGES_REQUESTED" }).text).toContain("Человек просит правки");
+  expect(labels(c({ reviewDecision: "CHANGES_REQUESTED" }))).toContain(LAND);
+  expect(c({ mergeable: "CONFLICTING" }, true).text).toContain("Конфликт с базой"); // a pressed 🚀 does not hide what is broken
+  expect(c({ paperclip: true, state: "findings" }).text).toContain("Paperclip");
+  expect(c({ gate: "noise", red: ["xcr/review"] }).text).toContain("Блокирует только XCR");
+  expect(c({ repo: "xsolla/neuronet", baseRefName: "main", isDraft: true }).text).toContain("Можно открывать из драфта");
+  expect(prCard(pr({ repo: "xsolla/mini-apps", isDraft: true }), false, "12:00").text).toContain("вольётся сам");
 });
 
 test("tick: one action per head, a new head resets, no chatter at all, the list refreshes", async () => {
@@ -178,6 +190,23 @@ test("moves: 🚀 on every PR that can land, his buttons only, a broken PR offer
   expect(labels({ ...NN, ci: "FAILURE" })).toEqual([LAND, "🛠 Починить"]);
   expect(labels({ repo: "xsolla/neuronet", baseRefName: "main" })).toEqual([]);
   expect(labels({ repo: "xsolla/mini-apps" })).toEqual([]);
-  expect(labels({ ...NN, gate: "noise" })).toEqual([LAND, "⚡ Байпас"]);
+  expect(labels({ ...NN, gate: "noise" })).toEqual(["⚡ Байпас"]);
+  expect(labels({ ...NN, gate: "noise", isDraft: true })).toEqual(["📂 Из драфта", LAND]);
+  expect(moves(pr({ ...NN, gate: "noise", head: "abcdef1234" }), false, "u")[0]!.data).toBe("u:bypass:xsolla/neuronet#1:abcdef1");
+  expect(labels({ repo: "xsolla/mini-apps", isDraft: true, state: "running" })).toEqual([]); // leaving draft there is the merge
+  expect(labels({ repo: "xsolla/mini-apps", isDraft: true })).toEqual(["📂 Из драфта"]);
   expect(labels({ paperclip: true, ci: "FAILURE" })).toEqual([LAND]);
+});
+
+test("⚡ only where he allowed it, never past a red security check, and the list shows XCR-only as ready", () => {
+  const fix = { sensitive: false, needsHuman: false, ciFix: true };
+  expect(canBypass(pr({ ...NN, gate: "noise" }))).toBe(true);
+  expect(bucket(pr({ ...NN, gate: "noise" }))).toBe("ready");
+  expect(canBypass(pr({ ...NN, gate: "noise", isDraft: true }))).toBe(false);
+  expect(canBypass(pr({ ...NN, gate: "noise", state: "findings" }))).toBe(false);
+  expect(canBypass(pr({ repo: "xsolla/neuronet", baseRefName: "main", gate: "noise" }))).toBe(false);
+  expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint"] }), fix)).toBe(true);
+  expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint"] }), { ...fix, ciFix: false })).toBe(false);
+  expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint"] }))).toBe(false);
+  expect(canBypass(pr({ ...NN, gate: "fail", red: ["Secret scan"] }), fix)).toBe(false);
 });

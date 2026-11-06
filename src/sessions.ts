@@ -1,9 +1,9 @@
 // One topic = one Agent SDK session. A session runs while it has work, leaves after idleMs, and resumes by id.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Cards, Question } from "./cards";
-import { guard } from "./guard";
+import { guard, ticketWrites } from "./guard";
 import type { Tg } from "./tg";
 
 export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string };
@@ -13,10 +13,24 @@ export type SessionDeps = {
   tg: Tg; cards: Cards; chat: () => number; query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | AsyncIterable<SDKMessage>;
   recs: () => Record<string, Rec>; save: () => void; env: () => Record<string, string>;
   claudePath?: string; model: string; briefDir: string; idleMs: number; tools: (rec: Rec) => Options["mcpServers"]; log: (...a: unknown[]) => void;
+  lockedBy?: (rec: Rec, keys: string[]) => Promise<string | undefined>; // a live session already on one of these tickets
 };
 
+// Shells and browsers that run past the guard: a session uses Bash, where the guard, the hooks and the gh shim all stand.
+const NO_TOOLS = ["mcp__plugin_desktop-commander_desktop-commander", "mcp__claude-in-chrome", "mcp__chrome-devtools", "mcp__computer-use", "mcp__Control_Chrome", "mcp__terminal",
+  "mcp__scheduled-tasks", "mcp__ccd_session", "mcp__ccd_session_mgmt", "CronCreate", "CronDelete", "ScheduleWakeup", "RemoteTrigger", "Workflow"]; // and what starts work later or elsewhere
 const MONTH = 30 * 24 * 3600; // ponytail: hook timeout must be a number; a month stands for "until pressed"
 const user = (text: string): SDKUserMessage => ({ type: "user", parent_tool_use_id: null, message: { role: "user", content: text } });
+/** A script run from a file hides its calls from the guard, so its text is read too. */
+function withScripts(input: any, cwd: string | undefined, own: string) {
+  const command = input?.command;
+  if (typeof command !== "string") return input;
+  const paths = [...command.matchAll(/(?:nodejs\s*<\s*|\b(?:node|bun|tsx|python3?|bash|sh|zsh)\s+|(?:^|[\s;&|])(?=~?\.{0,2}\/))"?([^"\s;&|]+)/g)].map((m) => m[1]!);
+  const texts = paths.map((p) => resolve(cwd ?? ".", p.replace(/^~/, process.env.HOME ?? "~")))
+    .filter((f) => !f.startsWith(own) && existsSync(f) && statSync(f).isFile() && statSync(f).size < 200_000).map((f) => readFileSync(f, "utf8"));
+  return texts.length ? { ...input, command: [command, ...texts].join("\n") } : input;
+}
+
 const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
 
 export function sessions(d: SessionDeps) {
@@ -26,7 +40,8 @@ export function sessions(d: SessionDeps) {
 
   function options(rec: Rec, l: Live): Options {
     return {
-      cwd: rec.cwd, env: { ...d.env(), JARVIS_SESSION: "1" }, model: d.model, abortController: l.ac,
+      cwd: rec.cwd, env: { ...d.env(), JARVIS_SESSION: "1", PATH: `${join(d.briefDir, "../bin")}:${d.env().PATH ?? process.env.PATH}` }, model: d.model, abortController: l.ac,
+      disallowedTools: NO_TOOLS,
       ...(d.claudePath ? { pathToClaudeCodeExecutable: d.claudePath } : {}),
       settingSources: ["user", "project", "local"],
       permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true, settings: { effortLevel: "high" },
@@ -34,19 +49,29 @@ export function sessions(d: SessionDeps) {
       systemPrompt: { type: "preset", preset: "claude_code", append: brief(rec) },
       mcpServers: d.tools(rec),
       stderr: (s) => d.log(`[${rec.title}]`, s.slice(0, 300)),
-      // canUseTool fires for AskUserQuestion even under bypassPermissions (spike 1); without it the tool is absent.
-      canUseTool: async (name, input) => {
-        if (name !== "AskUserQuestion") return { behavior: "allow", updatedInput: input };
+      // Under bypassPermissions this fires only for AskUserQuestion and for a hook that answered "ask" (spike, 2026-11-06).
+      // A hook's "ask" means his click, so it becomes a card: letting it through would switch the hook off here.
+      canUseTool: async (name, input, o) => {
+        if (name !== "AskUserQuestion") {
+          const ok = await d.cards.approve(rec.thread, `${o?.decisionReason ?? name}\n\n${String(input.command ?? JSON.stringify(input)).slice(0, 700)}`);
+          return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "Элимир запретил это действие." };
+        }
         const answers = await d.cards.ask(rec.thread, input.questions as Question[]);
-        return answers ? { behavior: "allow", updatedInput: { ...input, answers } } : { behavior: "deny", message: "Вопрос отменён: работа остановлена.", interrupt: true };
+        return answers ? { behavior: "allow", updatedInput: { ...input, answers } } : { behavior: "deny", message: "Вопрос отменён: работа остановлена." };
       },
       hooks: { PreToolUse: [{ timeout: MONTH, onFailure: "block", hooks: [async (h) => {
-        const { tool_name, tool_input } = h as { tool_name: string; tool_input: unknown };
-        const v = guard(tool_name, tool_input);
-        if (v.action === "allow") return {};
+        const { tool_name, tool_input, cwd } = h as { tool_name: string; tool_input: any; cwd?: string };
+        const v = guard(tool_name, withScripts(tool_input, cwd, resolve(d.briefDir, "..")));
         if (v.action === "deny") return deny(v.reason);
-        const ok = await d.cards.approve(rec.thread, `${v.what}\nКуда: ${v.to}\n\n${v.text}`);
-        return ok ? {} : deny("Элимир запретил это действие.");
+        const keys = ticketWrites(tool_name, tool_input);
+        const who = keys.length ? await d.lockedBy?.(rec, keys) : undefined;
+        if (who) return deny(`Над ${keys.join(", ")} уже работает «${who}». Не трогай этот тикет, отметь в отчёте.`);
+        if (v.action === "allow") return {};
+        if (!(await d.cards.approve(rec.thread, `${v.what}\nКуда: ${v.to}\n\n${v.text}`))) return deny("Элимир запретил это действие.");
+        // The gh in the session's PATH lets a pressed command through only with this mark; the guard refuses it from a session.
+        return typeof tool_input?.command === "string"
+          ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, updatedInput: { ...tool_input, command: `export JARVIS_OK=1; ${tool_input.command}` } } }
+          : {};
       }] }] },
     };
   }

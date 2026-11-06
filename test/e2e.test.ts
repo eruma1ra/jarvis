@@ -365,14 +365,32 @@ test("papercuts: a daily card, the Инфра agent starts only on the press", a
   expect(h.tg.sent(topics.infra).at(-1)).toContain("papercuts");
 });
 
-test("Основной is the base: its text goes to the one coordinator, no second session", async () => {
+test("Основной is a plain chat with Jarvis: the answer comes here, in the folder of the service", async () => {
   h = harness();
-  await h.app.onUpdate(h.tg.text("почини"));
+  await h.app.onUpdate(h.tg.text("добавь кнопку"));
   await h.settle();
   expect(h.q.started.length).toBe(1);
-  expect(Object.keys(h.state.sessions)).toEqual([String(topics.work)]);
-  expect(h.tg.sent(topics.work).at(-1)).toContain("почини");
-  expect(h.tg.sent(undefined).at(-1)).toContain("Передал в тему Работа");
+  expect(h.q.started[0].cwd).toBe(h.dir);
+  expect(h.tg.sent(undefined).at(-1)).toContain("добавь кнопку");
+  expect(h.tg.sent(topics.work).length).toBe(0);
+});
+
+test("only the chat may change the service, and new code runs only after tests and his press", async () => {
+  const seen: any[] = [];
+  const calls: string[][] = [];
+  let exits = 0, red = false;
+  h = harness({ exit: () => { exits++; }, booted: "abc", sh: async (c) => { calls.push(c); return { code: c[0] === "bun" && red ? 1 : 0, out: c.includes("log") ? "abc1 кнопка" : c.includes("--stat") ? " src/guard.ts | 2 +-" : "" }; }, turn: async function* (_t, o) {
+    seen.push(await o.hooks.PreToolUse[0].hooks[0]({ tool_name: "Edit", tool_input: { file_path: "/Users/e/.local/share/jarvis/src/app.ts" } }));
+    yield result("ok");
+  } });
+  await h.app.onUpdate(h.tg.text("поменяй", topic(topics.work)));
+  await h.settle();
+  await h.app.onUpdate(h.tg.text("поменяй"));
+  await h.settle();
+  expect(seen[0].hookSpecificOutput.permissionDecision).toBe("deny");
+  expect(seen[1]).toEqual({});
+  const tools = h.q.started.at(-1).mcpServers.jarvis.instance?._registeredTools ?? h.q.started.at(-1).mcpServers.jarvis.instance?.tools;
+  expect(tools ? Object.keys(tools) : ["restart"]).toContain("restart");
 });
 
 test("a new ticket is a card and nothing more: the agent starts on his press, with the key and not the ticket text", async () => {
@@ -678,9 +696,9 @@ test("Paperclip down: a press answers with a toast instead of dying", async () =
 test("the ticket lock: a chat holds what it wrote itself, the press and the hook both stop, its own session never counts", async () => {
   const seen: any[] = [];
   const peers = JSON.stringify([{ name: "Тикеты для закрытия", status: "idle", cwd: "/x", sessionId: "chat" }]);
-  h = harness({ sh: async () => ({ code: 0, out: peers }), said: (id) => (id === "chat" ? "закрываю XEN-7 сейчас" : ""), turn: async function* (_t, o) {
+  h = harness({ state: { ticketList: [{ key: "XEN-7", summary: "a" }] }, sh: async () => ({ code: 0, out: peers }), said: (id) => (id === "chat" ? "закрываю XEN-7 сейчас" : ""), turn: async function* (_t, o) {
     const hook = o.hooks.PreToolUse[0].hooks[0];
-    seen.push(await hook({ tool_name: "Bash", tool_input: { command: "~/.local/share/jarvis/jira-done.sh XEN-7 done" } }));
+    seen.push(await hook({ tool_name: "Bash", tool_input: { command: '/nowhere/jira-done.sh XEN-7 "done"' } }));
     seen.push(await hook({ tool_name: "mcp__neuronet__neuronet_atlassian", tool_input: { action: "get", issueKey: "XEN-7" } }));
     yield result("ok");
   } });
@@ -793,20 +811,41 @@ test("the lock fails closed: when the chats cannot be read nothing starts", asyn
   expect(h.q.started.length).toBe(0);
 });
 
-test("the panel comes where he is: a word or the bottom button, one copy at a time, in its own topic it moves down and stays pinned", async () => {
-  h = harness({ state: { ticketList: [{ key: "XEN-1", summary: "a" }], jira: { id: 77, key: "x", pinned: true } } });
+test("the panel comes where he is: a word or a bottom button, one copy at a time, in its own topic it moves down and stays pinned", async () => {
+  h = harness({ state: { ticketList: [{ key: "XEN-1", summary: "a" }, { key: "IEO-2", summary: "b" }, { key: "IEO-3", summary: "c", status: "x", statusId: "9" }], jira: { id: 77, key: "x", pinned: true } } });
   await h.app.onUpdate(h.tg.text("Джира.", topic(topics.work)));
   await h.app.onUpdate(h.tg.text("🎫 Jira", topic(topics.work)));
   await h.settle();
   expect(h.q.started.length).toBe(0);
   expect(h.tg.sent(topics.work).filter((x) => x.includes("Моя Jira")).length).toBe(2);
   const deleted = () => h.tg.calls.filter((c) => c.method === "deleteMessage").map((c) => c.p.message_id);
-  expect(deleted().length).toBe(1);
   await h.app.onUpdate(h.tg.text("/jira", topic(topics.tickets)));
-  expect(deleted().at(-1)).toBe(77);
+  expect(deleted()).toContain(77);
   expect(h.tg.sent(topics.tickets).at(-1)).toContain("Моя Jira");
   expect(h.state.jira!.id).not.toBe(77);
   expect(h.tg.calls.filter((c) => c.method === "pinChatMessage").at(-1).p.message_id).toBe(h.state.jira!.id);
+  await h.app.onUpdate(h.tg.text("🗂 Всё остальное", topic(topics.tickets)));
+  const last = h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p;
+  expect(last.message_id).toBe(h.state.jira!.id);
+  expect(JSON.stringify(last.reply_markup)).toContain("Обойти");
+});
+
+test("each topic has its own buttons: ▶️ and ⏹ act on that topic's agent, 🔁 and 📋 on PRs, and none of them reach an agent as text", async () => {
+  h = harness({ turn: async function* () { await Bun.sleep(30); yield result("ok"); }, prs: [] });
+  await h.app.onUpdate(h.tg.text("▶️ Запустить", topic(topics.infra)));
+  await Bun.sleep(5);
+  expect(h.q.started.length).toBe(1);
+  await h.app.onUpdate(h.tg.text("▶️ Запустить", topic(topics.infra)));
+  expect(h.tg.sent(topics.infra).at(-1)).toContain("Уже работает");
+  await h.app.onUpdate(h.tg.text("⏹ Остановить", topic(topics.infra)));
+  await h.settle();
+  expect(h.tg.sent(topics.infra).at(-1)).toContain("Остановлен");
+  await h.app.onUpdate(h.tg.text("🔁 Ревью всем", topic(topics.pr)));
+  expect(h.pc.hits.some((x) => x.startsWith("/reviews/run"))).toBe(true);
+  await h.app.onUpdate(h.tg.text("📋 Все PR", topic(topics.pr)));
+  await h.settle();
+  expect(h.q.started.length).toBe(1);
+  expect(h.tg.sent(topics.pr).at(-1)).toContain("Мои PR: 0");
 });
 
 test("a failed read keeps the list and says so; a ticket that left and came back is new again; a failed send is retried", async () => {

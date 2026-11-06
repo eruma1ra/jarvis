@@ -67,7 +67,7 @@ export function fakeQuery(turn: (text: string, options: any) => AsyncGenerator<a
 
 export const result = (text: string) => ({ type: "result", subtype: "success", result: text });
 
-export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; state?: any; alerts?: AppDeps["alerts"]; tickets?: AppDeps["tickets"]; papercuts?: AppDeps["papercuts"]; said?: AppDeps["said"] } = {}) {
+export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; state?: any; alerts?: AppDeps["alerts"]; tickets?: AppDeps["tickets"]; papercuts?: AppDeps["papercuts"]; said?: AppDeps["said"]; exit?: AppDeps["exit"]; booted?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "jarvis-"));
   mkdirSync(join(dir, "Job/neuronet"), { recursive: true });
   mkdirSync(join(dir, "brief"));
@@ -77,6 +77,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
   writeFileSync(join(dir, "brief/control.md"), "контроль");
   for (const f of ["infra", "models", "tickets"]) writeFileSync(join(dir, `brief/${f}.md`), f);
   writeFileSync(join(dir, "brief/jira.md"), "jira");
+  writeFileSync(join(dir, "brief/jarvis.md"), "jarvis");
   const tgFake = fakeTelegram(), pc = fakePaperclip(o.prs);
   const tg = telegram("TOKEN", () => GROUP, tgFake.base, () => Promise.resolve());
   const q = fakeQuery(o.turn ?? (async function* (t) { yield result(`эхо: ${t}`); }));
@@ -88,7 +89,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
     jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {},
     sh: o.sh ?? (async (c) => { shCalls.push(c); return { code: 0, out: c.includes("agents") ? "[]" : "" }; }),
     crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
-    away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}),
+    away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}), ...(o.exit ? { exit: o.exit } : {}), ...(o.booted ? { booted: o.booted } : {}),
   });
   const settle = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(5); await app.idle(); };
   return { app, tg: tgFake, pc, q, state, cronCalls, shCalls, settle, dir, jobDir: join(dir, "Job"), stop() { tgFake.stop(); pc.stop(); } };

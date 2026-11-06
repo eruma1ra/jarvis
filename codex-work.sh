@@ -6,6 +6,7 @@
 # Exit 4: not a personal login. Exit 3: the checkout carries its own .codex/. Exit 1: Codex failed, its log tail is printed.
 set -euo pipefail
 W="$(cd -P "${1:?worktree}" && pwd -P)"; TASK="${2:?task}"
+case "$W" in "$HOME/Documents/Job/"*) ;; *) echo "Только внутри ~/Documents/Job: $W" >&2; exit 2 ;; esac  # never the service or the hooks
 CODEX_ISO=jarvis-codex
 . "$HOME/.local/share/paperclip-ai-factory/control/codex-login.sh"
 ln -sfn "$HOME/.config/global-prompt/AGENTS.md" "$ISO/codex/AGENTS.md"

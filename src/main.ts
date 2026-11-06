@@ -5,18 +5,18 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, re
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { AGENTS } from "./agents";
+import { AGENTS, TOPICS } from "./agents";
 import { createApp, newState, type Config, type State, type Topics } from "./app";
 import { cronCallAllowed } from "./guard";
 import { serve } from "./http";
 import { TICKET_FIELDS, parseTickets } from "./jira";
 import type { CronResult } from "./switch";
-import { KEYBOARD, telegram } from "./tg";
+import { telegram } from "./tg";
 
 const HOME = homedir();
 const DIR = process.env.JARVIS_DIR ?? join(HOME, ".config/jarvis");
 const ROOT = dirname(import.meta.dir);
-const PATH = `${HOME}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
+const PATH = `${HOME}/.local/bin:${HOME}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
 const PAPERCLIP = "http://127.0.0.1:3211";
 const NEURONET_MCP = "https://mcp.neuronet.xsolla.com/mcp";
 const CRONS: Record<string, string> = {
@@ -103,7 +103,7 @@ function crons(cfg: Config) {
     const text = await cronSession(cfg, prompt, (a) => cronCallAllowed(a, ids));
     const json = /\{[\s\S]*\}/.exec(text)?.[0];
     if (!json) throw new Error(text.slice(0, 200) || "пустой ответ");
-    return JSON.parse(json);
+    return Object.fromEntries(Object.entries(JSON.parse(json) as CronResult).filter(([id]) => ids.includes(id))); // only the jobs we asked about, whatever the model answered
   };
 }
 
@@ -197,13 +197,15 @@ async function setup() {
       { command: "on", description: "Включить всё" }, { command: "away", description: "Вопросы из Desktop сюда: вкл/выкл" },
     ],
   });
-  // Telegram shows a bottom keyboard only in the topic it was sent to.
-  const label = JSON.stringify(KEYBOARD.keyboard);
-  if (cfg.keyboard !== label) {
-    for (const thread of [undefined, ...Object.values(topics)]) await tg.send(thread, "Кнопки внизу: 📋 PR, 🎫 Jira, 🤖 Агенты и 🎛 Пульт.", undefined, { keyboard: true });
-    cfg.keyboard = label;
-    write("config.json", cfg);
+  // A keyboard needs a message of its own, so one quiet line goes out, once, and only when that topic's buttons changed.
+  const sent = (cfg.keyboards ??= {});
+  for (const [k, v] of Object.entries(TOPICS)) {
+    const label = JSON.stringify(v.keys);
+    if (sent[k] === label) continue;
+    await tg.send(k === "general" ? undefined : topics[k], v.role, undefined, { keyboard: v.keys, quiet: true });
+    sent[k] = label;
   }
+  write("config.json", cfg);
   console.log("Готово:", JSON.stringify(topics));
 }
 
@@ -224,7 +226,9 @@ async function run() {
   const state = { ...newState(), ...read<Partial<State>>("state.json", {}) };
   const flag = join(DIR, "away");
   const tg = telegram(token(), () => cfg.groupId!);
+  const booted = Bun.spawnSync(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.toString().trim();
   const app = createApp({
+    booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
     briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), said, log,
     papercuts: () => existsSync(PAPERCUTS) && statSync(PAPERCUTS).size > 0,

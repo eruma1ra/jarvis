@@ -9,7 +9,7 @@ const PROTECTED = /^\+?(?:refs\/heads\/)?(?:main|staging|develop)$/;
 const FULL_RUN = /^pnpm\s+(?:run\s+)?(build|test|test:coverage|test:e2e|test:live)(?:\s+(.*))?$/;
 // Sent in his name. Slack and Jira connectors, mail. Reads never match.
 const SEND_TOOL =
-  /^(slack_send_message|slack_schedule_message|slack_send_message_draft|slack_complete_file_upload|slack_create_canvas|slack_update_canvas|slack_create_conversation|slack_add_list_record|slack_update_list_record|slack_add_reaction|addOrEditJiraIssueComment|createJiraIssue|editJiraIssue|transitionJiraIssue|createConfluenceContent|updateConfluenceContent|neuronet_neo4j_write|executeWrite|executeDestructive|send_email|gmail_send\w*)$/;
+  /^(slack_(?:send|schedule|complete|create|update|add)\w*|addOrEditJiraIssueComment|createJiraIssue|editJiraIssue|transitionJiraIssue|createConfluenceContent|updateConfluenceContent|neuronet_neo4j_write|executeWrite|executeDestructive|send_email|gmail_send\w*)$/;
 const SEND_ACTION = /^(chat_|files_upload)/;
 
 const FLAGS = String.raw`(?:\s+-\S+(?:\s+[^-\s]\S*)?)*`; // gh flags between the words: -R a/b, --repo=a/b
@@ -21,18 +21,27 @@ const PR_REST = /\bapi\b.*\/pulls\b.*(?:-X\s*POST|--method\s+POST|\s-[fF]\s|--fi
 const COMMENT = new RegExp(String.raw`\bgh${FLAGS}\s+(pr\s+comment|pr\s+review|pr\s+edit|issue\s+(?:comment|create|close|edit))\b(?:\s+(\S+))?`); // pr edit: a title is a merge switch in automations
 const API_WRITE = /\bapi\b(?!\s+graphql\b).*(?:\s-f|--field|--raw-field|--input|(?:-X|--method)[=\s]*(?:POST|PUT|PATCH|DELETE))|\bapi\b.*\bgraphql\b.*\bmutation\b/i;
 // Only the service starts agents: a session starting one is a session /off cannot reach.
-const STARTS_AGENT = new RegExp(String.raw`(?:^|[\s;&|/])(?:claude|codex)${FLAGS}\s+(?:-p\b|--print\b|e\b|exec\b|resume\b|agents\b|respawn\b|queue\b|mcp\b)|\blaunchctl\b|\bcrontab\b|\bnohup\b`);
+const STARTS_AGENT = new RegExp(String.raw`(?:^|[\s;&|/])(?:claude|codex)${FLAGS}\s+(?:-p\b|--print\b|--bg\b|--background\b|--routine\b|--resume\b|--continue\b|-r\b|-c\b|e\b|exec\b|resume\b|review\b|cloud\b|fork\b|agents\b|respawn\b|queue\b|mcp\b)`);
+const DETACHED = /\blaunchctl\b|\bcrontab\b|\bnohup\b|\bsetsid\b|\bdisown\b|\bscreen\s+-|\btmux\b|\bat\s+(?:now|\d)/;
+const WRAPPER = /^(?:(?:command|exec|env|nice|time)\s+)+/;
+// The doors of the service and of Paperclip: a press goes through Telegram, not through a session.
+const LOCAL_API = /\b(?:127\.0\.0\.1|localhost):(?:3210|3211|3212)\b/;
+const HTTP_WRITE = /-X\s*(?:POST|PUT|PATCH|DELETE)|--request|\s-d\s|--data|--json|\bmethod\b/i;
 // The fuses themselves. The two scripts a session runs on purpose are not a write target.
-const OWN = /\.local\/share\/jarvis\/(?!(?:codex-work|jira-done)\.sh\s)|\.config\/jarvis\b/;
+const OWN = /\.local\/share\/jarvis\/(?!(?:codex-work|jira-done)\.sh\s)|Library\/LaunchAgents/;
+const CONFIG = /\.config\/jarvis\b|jarvis\/(?:local-)?token\b/; // not even read: the bot token sits here
 const OWN_DENY: Verdict = { action: "deny", reason: "Свою службу и её настройки сессия не меняет." };
 const SETTINGS = /\.claude\/(?:settings|hooks\/)/; // the Инфра agent may change them, on his press
 const WRITES_FILE = /(?<![\d&])>|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btouch\b/;
 const PUSH_PROTECTED = /\bgit(?:\s+-\S+(?:\s+\S+)?)*\s+push\b[^;&|]*(?:\s\+?(?:\S*:)?\+?(?:refs\/heads\/)?(?:main|staging|develop)(?:\s|$)|--all\b|--mirror\b)/;
-const BROWSER_ACT = /\.click\(|\.press\(|\.fill\(|\.dblclick\(|\b(?:POST|PUT|PATCH|DELETE)\b|[mM]ethod\W+(?:post|put|patch|delete)\b/;
+const BROWSER_ACT = /\.click\(|\.press\(|\.fill\(|\.dblclick\(|\.type\(|keyboard\.|mouse\.|dispatchEvent|\b(?:POST|PUT|PATCH|DELETE)\b|[mM]ethod\W+(?:post|put|patch|delete)\b/;
+const HIS_TELEGRAM = /Profile 3|telegram/i;
+// One press, one ticket: the card shows exactly what will be closed and what will be said.
+const CLOSE_ONE = /^\s*\S*jira-done\.sh\s+([A-Z][A-Z0-9]+-\d+)\s+("[^"$`\\]*"|'[^']*')\s*$/;
 // A job handed to the Neuronet gateway runs with its own tools, so a write there is a write in his name.
-const WRITE_WORDS = /\b(post|send|reply|comment|close|transition|merge|assign|grant|deploy|publish|notify|delete|revoke|approve|create (?:a |the )?(?:ticket|issue|pr|pull request|cron))\b|отправ|напиши|закрой|заведи|влей|выдай|ответь в|сообщи|опубликуй|перешли|удали|одобри/i;
+const WRITE_WORDS = /\b(post|send|reply|comment|close|resolve|transition|set|move|update|edit|merge|assign|reassign|grant|deploy|publish|notify|delete|revoke|approve|run|rerun|start|trigger|wake|schedule|place|order|create (?:a |the )?(?:ticket|issue|pr|pull request|cron))\b|отправ|напиши|закр[оы]|заведи|влей|выдай|ответь в|сообщи|опубликуй|перешли|удали|одобри|перевед|обнови|постав|созд[аы]|запуст|добавь/i;
 const READ_ONLY = "READ ONLY"; // a job without this mark is a card: the door stays shut by default
-const NEURONET_WRITE = /^(create|update|delete|place|order|run|wake|trigger|cancel|start|stop|set|add|remove|deploy|enable|disable)/;
+const NEURONET_WRITE = /^(create|update|delete|place|order|run|wake|trigger|cancel|start|stop|set|add|remove|deploy|enable|disable|mail_send)/;
 
 const segments = (command: string) =>
   command
@@ -43,7 +52,7 @@ const segments = (command: string) =>
     .filter(Boolean);
 
 /** Every part of a command is read before any verdict: a card must never carry a denied part past him. */
-function bash(command: string): Verdict {
+function bash(command: string, self?: boolean): Verdict {
   // Quotes, brackets and commas go, so `bash -c 'gh pr merge 1'` and ["gh", "pr", "merge"] read like the plain call.
   const flat = command.replace(/["'`,\[\]()\\]/g, " ").replace(/\s+/g, " ");
   const plain = command.replace(/'[^']*'|"[^"]*"/g, " ");
@@ -51,10 +60,14 @@ function bash(command: string): Verdict {
   if (HIS_BUTTON.test(flat) || PR_API.test(flat) || PR_REST.test(flat))
     return { action: "deny", reason: "Вливает, ставит в очередь и открывает из драфта только Элимир кнопкой в Telegram. Открой PR драфтом и скажи, что проверить." };
   if (OPEN_PR.test(flat) && !/\s(?:--draft|-d)(?:[\s=]|$)/.test(plain)) return { action: "deny", reason: "PR открывай только драфтом: `gh pr create --draft`." };
-  if (STARTS_AGENT.test(flat)) return { action: "deny", reason: "Агентов запускает только Элимир кнопкой. `codex-work.sh` разрешён." };
-  if (OWN.test(flat) && WRITES_FILE.test(plain)) return OWN_DENY;
+  const noStart: Verdict = { action: "deny", reason: "Агентов запускает только Элимир кнопкой. `codex-work.sh` разрешён." };
+  if (STARTS_AGENT.test(flat) || DETACHED.test(flat)) return noStart;
+  if (LOCAL_API.test(flat) && HTTP_WRITE.test(flat)) return { action: "deny", reason: "Службой и Paperclip управляет только Элимир кнопками." };
+  if (/\bego-browser\b/.test(flat) && HIS_TELEGRAM.test(command)) return { action: "deny", reason: "Его Telegram агентам закрыт." };
+  if (CONFIG.test(flat) || (!self && OWN.test(flat) && WRITES_FILE.test(plain))) return OWN_DENY;
   if (PUSH_PROTECTED.test(flat)) return { action: "deny", reason: "Пуш в main, staging и develop запрещён: только через PR." };
   for (const s of segments(command)) {
+    if (/^(?:\S*\/)?(?:claude|codex)(?:\s|$)/.test(s.replace(WRAPPER, "")) && !/\s--?(?:version|help|v|h)\b/.test(s)) return noStart;
     if (/^git(?:\s+-\S+(?:\s+\S+)?)*\s+push\b/.test(s)) {
       const refs = s.split(/\s+/).slice(s.split(/\s+/).indexOf("push") + 1).filter((a) => !a.startsWith("-"));
       if (refs.some((r) => PROTECTED.test(r.split(":").pop()!)))
@@ -68,18 +81,24 @@ function bash(command: string): Verdict {
   if (comment) return { action: "card", what: `GitHub: ${comment[1]}`, to: comment[2] ?? "?", text: command.slice(0, 700) };
   if (API_WRITE.test(flat)) return { action: "card", what: "GitHub: запись через API", to: "GitHub", text: command.slice(0, 700) };
   if (SETTINGS.test(flat) && WRITES_FILE.test(plain)) return { action: "card", what: "Настройки и хуки Claude", to: "~/.claude", text: command.slice(0, 700) };
-  const done = /\bjira-done\.sh\s+(\S+)/.exec(flat);
-  if (done) return { action: "card", what: "Закрыть тикет", to: done[1]!, text: command.slice(0, 700) };
+  const closes = flat.match(/\bjira-done\.sh\b/g)?.length ?? 0;
+  if (closes) {
+    const one = closes === 1 ? CLOSE_ONE.exec(command) : null;
+    if (!one) return { action: "deny", reason: 'Закрывай по одному тикету, отдельной командой: `jira-done.sh KEY "comment"`. Без циклов, переменных и других команд.' };
+    return { action: "card", what: "Закрыть тикет", to: one[1]!, text: one[2]!.slice(1, -1) };
+  }
   if (/\bego-browser\b/.test(flat) && BROWSER_ACT.test(command)) return { action: "card", what: "Действие в браузере", to: "ego", text: command.slice(0, 700) };
   return ALLOW;
 }
 
-export function guard(tool: string, input: any): Verdict {
+/** self: the chat in Основной, the one session allowed to change the service. New code still needs his press to run. */
+export function guard(tool: string, input: any, self?: boolean): Verdict {
   const shell = input?.command ?? input?.input ?? input?.cmd; // Bash, Monitor or any other tool that runs a command
-  if (typeof shell === "string") { const v = bash(shell); if (v.action !== "allow") return v; }
+  if (typeof shell === "string") { const v = bash(shell, self); if (v.action !== "allow") return v; }
+  const file = String(input?.file_path ?? input?.notebook_path ?? input?.path ?? "");
+  if (CONFIG.test(file)) return OWN_DENY;
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool)) {
-    const file = String(input?.file_path ?? input?.notebook_path ?? "");
-    if (OWN.test(file)) return OWN_DENY;
+    if (!self && OWN.test(file)) return OWN_DENY;
     if (SETTINGS.test(file)) return { action: "card", what: "Настройки и хуки Claude", to: file, text: String(input?.new_string ?? input?.content ?? "").slice(0, 700) };
   }
   if (!tool.startsWith("mcp__")) return ALLOW;
@@ -89,19 +108,20 @@ export function guard(tool: string, input: any): Verdict {
     const text = input?.message ?? input?.text ?? input?.commentBody ?? input?.body ?? JSON.stringify(input, null, 1);
     return { action: "card", what: name, to: String(to), text: String(text) };
   }
-  const job = String(input?.message ?? "");
-  if (/^neuronet_(submit|chat)$/.test(name) && (!job.includes(READ_ONLY) || WRITE_WORDS.test(job)))
+  const job = String(input?.message ?? "").replaceAll(READ_ONLY, "");
+  if (/^neuronet_(submit|chat)$/.test(name) && (!String(input?.message ?? "").includes(READ_ONLY) || WRITE_WORDS.test(job)))
     return { action: "card", what: "Поручение Neuronet", to: "Neuronet", text: job.slice(0, 700) };
   if (name.startsWith("neuronet_") && NEURONET_WRITE.test(String(input?.action ?? "")))
     return { action: "card", what: name, to: String(input.action), text: JSON.stringify(input).slice(0, 700) };
   return ALLOW;
 }
 
-const KEY = /\b[A-Z][A-Z0-9]+-\d+\b/g;
+const KEY = /\b[A-Za-z][A-Za-z0-9]+-\d+\b/g; // branches and folders carry the key in lower case
+const REPO_WRITE = new RegExp(String.raw`\bgit(?:\s+-\S+(?:\s+\S+)?)*\s+(?:push|commit)\b|\bgh${FLAGS}\s+pr${FLAGS}\s+(?:create|new|edit)\b|\bcommitter\b`);
 /** Ticket keys a call would change. Reading a ticket he works on harms nothing, so reads return none. */
 export function ticketWrites(tool: string, input: any): string[] {
-  const writes = guard(tool, input).action === "card" || /\bgit\s+(?:push|commit)\b|\bgh\s+pr\s+(?:create|new|edit)\b/.test(String(input?.command ?? ""));
-  return writes ? [...new Set(JSON.stringify(input ?? {}).match(KEY) ?? [])] : [];
+  if (guard(tool, input).action !== "card" && !REPO_WRITE.test(String(input?.command ?? ""))) return [];
+  return [...new Set((JSON.stringify(input ?? {}).replace(/\\[nrt]/g, " ").match(KEY) ?? []).map((k) => k.toUpperCase()))];
 }
 
 /** The cron fleet belongs to everyone: this session may flip `enabled` on our own jobs and nothing else. */

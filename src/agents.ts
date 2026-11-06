@@ -8,3 +8,17 @@ export const AGENTS: Agent[] = [
   { id: "tickets", title: "Jira", icon: "🎫", brief: "jira.md", go: "Сделай обход всех моих тикетов по своей инструкции." },
   { id: "models", title: "Модели", icon: "🎚", brief: "models.md", go: "Покажи, на чём сейчас работают модели: кроны, чаты, пикер, агенты фабрики. Что сломано и что дорого. Ничего не меняй, пришли отчёт." },
 ];
+
+const AGENT_KEYS = [["▶️ Запустить", "⏹ Остановить"]];
+/** The bottom keyboard of each topic and the one line that installs it. Each topic has only its own buttons; a topic for talking has none. */
+export const TOPICS: Record<string, { keys: string[][] | null; role: string }> = {
+  general: { keys: [["📋 PR", "🎫 Jira"], ["🤖 Агенты", "🎛 Пульт"]], role: "Основной: чат с Jarvis. Пиши что угодно, он умеет менять сам себя." },
+  work: { keys: null, role: "Работа: задачи в коде, у каждой своя тема." },
+  pr: { keys: [["📋 Все PR", "🔁 Ревью всем"]], role: "PR: чистые ревью и список." },
+  tickets: { keys: [["🛟 Service Desk", "🗂 Всё остальное"]], role: "Jira: твои тикеты." },
+  questions: { keys: null, role: "Вопросы: сюда агенты приходят за решением." },
+  alerts: { keys: null, role: "Алерты: что надо разобрать." },
+  factory: { keys: AGENT_KEYS, role: "AI Factory: разбор упавших заказов." },
+  infra: { keys: AGENT_KEYS, role: "Инфра: хуки, скиллы, настройки." },
+  models: { keys: AGENT_KEYS, role: "Модели: кроны, пикер, выбор моделей." },
+};

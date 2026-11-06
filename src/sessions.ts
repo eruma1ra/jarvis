@@ -6,7 +6,7 @@ import type { Cards, Question } from "./cards";
 import { guard, ticketWrites } from "./guard";
 import type { Tg } from "./tg";
 
-export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string };
+export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean };
 type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; tool?: string; since: number; idle?: Timer; typing?: Timer; bg: number };
 
 export type SessionDeps = {
@@ -19,7 +19,8 @@ export type SessionDeps = {
 
 // Shells and browsers that run past the guard: a session uses Bash, where the guard, the hooks and the gh shim all stand.
 const NO_TOOLS = ["mcp__plugin_desktop-commander_desktop-commander", "mcp__claude-in-chrome", "mcp__chrome-devtools", "mcp__computer-use", "mcp__Control_Chrome", "mcp__terminal",
-  "mcp__scheduled-tasks", "mcp__ccd_session", "mcp__ccd_session_mgmt", "CronCreate", "CronDelete", "ScheduleWakeup", "RemoteTrigger", "Workflow"]; // and what starts work later or elsewhere
+  "mcp__scheduled-tasks", "mcp__ccd_session", "mcp__ccd_session_mgmt", "mcp__claude_ai_TinyFish", "mcp__claude_ai_Claude_Docs",
+  "CronCreate", "CronDelete", "ScheduleWakeup", "RemoteTrigger", "Workflow", "Monitor", "SendMessage", "ListAgents"]; // and what starts work later or elsewhere
 const MONTH = 30 * 24 * 3600; // ponytail: hook timeout must be a number; a month stands for "until pressed"
 const user = (text: string): SDKUserMessage => ({ type: "user", parent_tool_use_id: null, message: { role: "user", content: text } });
 /** A script run from a file hides its calls from the guard, so its text is read too. */
@@ -27,8 +28,9 @@ function withScripts(input: any, cwd: string | undefined, own: string) {
   const command = input?.command;
   if (typeof command !== "string") return input;
   const paths = [...command.matchAll(/(?:nodejs\s*<\s*|\b(?:node|bun|tsx|python3?|bash|sh|zsh)\s+|(?:^|[\s;&|])(?=~?\.{0,2}\/))"?([^"\s;&|]+)/g)].map((m) => m[1]!);
-  const texts = paths.map((p) => resolve(cwd ?? ".", p.replace(/^~/, process.env.HOME ?? "~")))
-    .filter((f) => !f.startsWith(own) && existsSync(f) && statSync(f).isFile() && statSync(f).size < 200_000).map((f) => readFileSync(f, "utf8"));
+  paths.push(...(command.match(/[^\s"'<>|;&()]+\.(?:mjs|cjs|js|ts|sh|py)\b/g) ?? [])); // `cat x.mjs | ego-browser nodejs` names it nowhere else
+  const texts = [...new Set(paths)].map((p) => resolve(cwd ?? ".", p.replace(/^~/, process.env.HOME ?? "~")))
+    .filter((f) => !f.startsWith(`${own}/`) && existsSync(f) && statSync(f).isFile() && statSync(f).size < 200_000).map((f) => readFileSync(f, "utf8"));
   return texts.length ? { ...input, command: [command, ...texts].join("\n") } : input;
 }
 
@@ -62,13 +64,17 @@ export function sessions(d: SessionDeps) {
       },
       hooks: { PreToolUse: [{ timeout: MONTH, onFailure: "block", hooks: [async (h) => {
         const { tool_name, tool_input, cwd } = h as { tool_name: string; tool_input: any; cwd?: string };
-        const v = guard(tool_name, withScripts(tool_input, cwd, resolve(d.briefDir, "..")));
+        const seen = withScripts(tool_input, cwd, resolve(d.briefDir, ".."));
+        const v = guard(tool_name, seen, rec.self);
         if (v.action === "deny") return deny(v.reason);
-        const keys = ticketWrites(tool_name, tool_input);
-        const who = keys.length ? await d.lockedBy?.(rec, keys) : undefined;
+        const keys = ticketWrites(tool_name, seen);
+        const holder = async () => (keys.length ? d.lockedBy?.(rec, keys) : undefined);
+        const who = await holder();
         if (who) return deny(`Над ${keys.join(", ")} уже работает «${who}». Не трогай этот тикет, отметь в отчёте.`);
         if (v.action === "allow") return {};
         if (!(await d.cards.approve(rec.thread, `${v.what}\nКуда: ${v.to}\n\n${v.text}`))) return deny("Элимир запретил это действие.");
+        const late = await holder(); // a card can wait for hours
+        if (late) return deny(`Пока карточка ждала, над ${keys.join(", ")} начал работать «${late}». Не трогай этот тикет.`);
         // The gh in the session's PATH lets a pressed command through only with this mark; the guard refuses it from a session.
         return typeof tool_input?.command === "string"
           ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, updatedInput: { ...tool_input, command: `export JARVIS_OK=1; ${tool_input.command}` } } }
@@ -178,7 +184,7 @@ export function sessions(d: SessionDeps) {
 
   const status = (rec: Rec) => {
     const l = live.get(rec.key);
-    if (!rec.busy) return l ? "ждёт" : "спит";
+    if (!rec.busy) return l ? (l.bg ? "ждёт фоновую задачу" : "ждёт") : "спит";
     const min = l ? Math.round((Date.now() - l.since) / 60000) : 0;
     return `работает ${min} мин${l?.tool ? `, ${l.tool}` : ""}`;
   };

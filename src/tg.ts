@@ -1,6 +1,7 @@
 // Telegram Bot API over fetch. Errors never carry the token.
 export type Button = { label: string; data?: string; url?: string; style?: string };
-export const KEYBOARD = { keyboard: [[{ text: "📋 PR" }, { text: "🎫 Jira" }], [{ text: "🤖 Агенты" }, { text: "🎛 Пульт" }]], is_persistent: true, resize_keyboard: true };
+/** A bottom keyboard for one topic, null takes it away. Telegram shows it only in the topic it was sent to. */
+export const keyboard = (rows: string[][] | null) => (rows ? { keyboard: rows.map((r) => r.map((text) => ({ text }))), is_persistent: true, resize_keyboard: true } : { remove_keyboard: true });
 export type Tg = ReturnType<typeof telegram>;
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -84,13 +85,13 @@ export function telegram(token: string, chat: () => number, base = "https://api.
   }
   const where = (thread?: number) => ({ chat_id: chat(), ...(thread ? { message_thread_id: thread } : {}) });
   /** `md`: model text, cut first and formatted per part. An answer Telegram cannot parse still goes out, as plain text. */
-  async function send(thread: number | undefined, text: string, rows?: Button[][], o: { html?: boolean; md?: boolean; keyboard?: boolean } = {}) {
+  async function send(thread: number | undefined, text: string, rows?: Button[][], o: { html?: boolean; md?: boolean; keyboard?: string[][] | null; quiet?: boolean } = {}) {
     const parts = o.html ? [text] : chunks(text || "(пусто)"); // HTML is built short enough: a cut would break a tag
     let last: any;
     for (const [i, part] of parts.entries()) {
       const p = {
-        ...where(thread), link_preview_options: { is_disabled: true },
-        ...(rows && i === parts.length - 1 ? { reply_markup: markup(rows) } : o.keyboard ? { reply_markup: KEYBOARD } : {}),
+        ...where(thread), link_preview_options: { is_disabled: true }, ...(o.quiet ? { disable_notification: true } : {}),
+        ...(rows && i === parts.length - 1 ? { reply_markup: markup(rows) } : o.keyboard !== undefined ? { reply_markup: keyboard(o.keyboard) } : {}),
       };
       if (o.md) last = await call("sendMessage", { ...p, text: md(part), parse_mode: "HTML" }).catch((e) => {
         if (!/parse/i.test(String(e))) throw e;

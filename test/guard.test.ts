@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cronCallAllowed, guard } from "../src/guard";
+import { cronCallAllowed, guard, ticketWrites } from "../src/guard";
 
 const b = (command: string) => guard("Bash", { command }).action;
 
@@ -63,6 +63,30 @@ test("bash table", () => {
     ["launchctl kickstart x", "deny"],
     ["crontab -l", "deny"],
     ["nohup sleep 1 &", "deny"],
+    ['claude --bg "влей PR"', "deny"],
+    ['claude --resume abc "дальше"', "deny"],
+    ['claude "сделай"', "deny"],
+    ["claude --version", "allow"],
+    ["codex review --uncommitted", "deny"],
+    ["codex cloud exec x", "deny"],
+    ["codex fork abc", "deny"],
+    ["screen -dmS w bash -c 'sleep 1'", "deny"],
+    ["tmux new -d x", "deny"],
+    // the doors of the service and Paperclip
+    ["curl -s -X POST -H 'X-AIF: 1' -d '{\"on\":true}' http://127.0.0.1:3211/conveyor/power", "deny"],
+    ["curl -s http://127.0.0.1:3211/reviews/state.json", "allow"],
+    ["curl -X POST http://localhost:3210/api/agents/1/resume", "deny"],
+    // closing a ticket: one, by name
+    ['~/.local/share/jarvis/jira-done.sh XEN-7 "Fixed, seen live."', "card"],
+    ["~/.local/share/jarvis/jira-done.sh XEN-7 'Fixed, seen live.'", "card"],
+    ['~/.local/share/jarvis/jira-done.sh XEN-7 "a"; ~/.local/share/jarvis/jira-done.sh XEN-8 "b"', "deny"],
+    ['while read k; do ~/.local/share/jarvis/jira-done.sh "$k" "x"; done < f', "deny"],
+    ['~/.local/share/jarvis/jira-done.sh XEN-7 "$(cat f)"', "deny"],
+    ["~/.local/share/jarvis/jira-done.sh XEN-7 --dry-run", "deny"],
+    // his Telegram
+    ['ego-browser nodejs <<< \'await taskSpace("t", { profileId: "Profile 3" })\'', "deny"],
+    ["ego-browser nodejs <<< 'await page.goto(\"https://web.telegram.org/a/\")'", "deny"],
+    ["ego-browser nodejs <<< 'await page.keyboard.type(x)'", "card"],
     ['~/.local/share/jarvis/codex-work.sh /wt "сделай"', "allow"],
     ['~/.local/share/jarvis/codex-work.sh /wt "сделай" > /tmp/out', "allow"],
     ["cat ~/.claude/projects/x.jsonl", "allow"],
@@ -78,7 +102,11 @@ test("bash table", () => {
     ["sed -i s/a/b/ ~/.config/jarvis/config.json", "deny"],
     ["rm ~/.local/share/jarvis/bin/gh", "deny"],
     ["cat ~/.local/share/jarvis/logs/jarvis.log", "allow"],
-    ["ls ~/.config/jarvis 2>/dev/null", "allow"],
+    ["ls ~/.local/share/jarvis 2>/dev/null", "allow"],
+    ["ls ~/.config/jarvis 2>/dev/null", "deny"],
+    ["cd ~/.config/jarvis && cat token", "deny"],
+    ["cat ~/.config/jarvis/state.json", "deny"],
+    ["cp x.plist ~/Library/LaunchAgents/x.plist", "deny"],
     ["echo x >> ~/.claude/settings.json", "card"],
     ["cat ~/.claude/settings.json", "allow"],
     ["cp a.sh ~/.claude/hooks/a.sh", "card"],
@@ -111,6 +139,10 @@ test("mcp table", () => {
   expect(guard("mcp__neuronet__neuronet_submit", { message: "READ ONLY. What is XEN-1 about?" }).action).toBe("allow");
   expect(guard("mcp__neuronet__neuronet_submit", { message: "What is XEN-1 about?" }).action).toBe("card");
   expect(guard("mcp__neuronet__neuronet_chat", { message: "READ ONLY. Then post the answer to the thread" }).action).toBe("card");
+  for (const job of ["Set XEN-7 status to Done", "Resolve XEN-7", "Update the XEN-7 description", "Reassign XEN-7 to Pavel", "Переведи XEN-7 в Done", "Закрыть XEN-7", "Создай тикет", "Run cron abc now", "place a factory order"])
+    expect([job, guard("mcp__neuronet__neuronet_submit", { message: `READ ONLY. ${job}` }).action]).toEqual([job, "card"]);
+  expect(guard("mcp__neuronet__neuronet_memory", { action: "mail_send" }).action).toBe("card");
+  expect(guard("mcp__neuronet__neuronet_memory", { action: "recent" }).action).toBe("allow");
   expect(guard("Read", {}).action).toBe("allow");
 });
 
@@ -131,4 +163,15 @@ test("file tools: the service is closed, Claude settings and hooks go by card", 
   expect(guard("Edit", { file_path: "/Users/e/.claude/settings.json", new_string: "x" })).toMatchObject({ action: "card", text: "x" });
   expect(guard("Write", { file_path: "/Users/e/.claude/hooks/a.sh", content: "y" })).toMatchObject({ action: "card", text: "y" });
   expect(guard("Edit", { file_path: "/Users/e/Documents/Job/neuronet/src/a.ts" }).action).toBe("allow");
+});
+
+test("the lock sees every write form and every spelling of a key", () => {
+  const w = (command: string) => ticketWrites("Bash", { command });
+  expect(w("git -C .worktrees/xen-7 push -u origin elimir/xen-7")).toEqual(["XEN-7"]);
+  expect(w("gh -R xsolla/neuronet pr create --draft --title 'XEN-7 fix'")).toEqual(["XEN-7"]);
+  expect(w("scripts/committer 'XEN-7: fix' src/a.ts")).toEqual(["XEN-7"]);
+  expect(w('git commit -m "$(cat <<EOF\nXEN-7: fix\n\nEOF\n)"')).toEqual(["XEN-7"]);
+  expect(w("git log --oneline XEN-7")).toEqual([]);
+  expect(ticketWrites("mcp__x__transitionJiraIssue", { issueIdOrKey: "xen-7" })).toEqual(["XEN-7"]);
+  expect(ticketWrites("mcp__neuronet__neuronet_atlassian", { action: "get", issueKey: "XEN-7" })).toEqual([]);
 });

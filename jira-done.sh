@@ -1,10 +1,12 @@
 #!/bin/bash
 # jira-done.sh <KEY> "<English comment>" [--dry-run]
-# Moves one of Elimir's own tickets to Done and leaves the comment. His click on the Jarvis card is the yes: the hook
-# jira-own-tickets.sh stops this script until then. Runs in ego lite, the only local Jira login. Exit 5: not his ticket.
+# Moves one of Elimir's own tickets to Done with the comment, in one step. His click on the Jarvis card is the yes:
+# the service sets JARVIS_OK only after it. Runs in ego lite, the only local Jira login. Exit 5: not his ticket. Exit 126: no press.
 set -euo pipefail
 KEY="${1:?key}"; COMMENT="${2:?comment}"; DRY="${3:-}"
 [[ "$KEY" =~ ^[A-Z][A-Z0-9]+-[0-9]+$ ]] || { echo "bad key: $KEY" >&2; exit 2; }
+[[ "$COMMENT" == -* ]] && { echo "a flag where the comment goes: $COMMENT" >&2; exit 2; }
+[ -n "${JARVIS_OK:-}" ] || [ "$DRY" = "--dry-run" ] || { echo "Закрывает только кнопка Элимира на карточке." >&2; exit 126; }
 export KEY COMMENT DRY
 SCRIPT="$(python3 - <<'PY'
 import json, os
@@ -25,11 +27,16 @@ try {{
     if (!done) throw new Error(`${{KEY}} in ${{f.status.name}}: no Done step, only ${{all.map((t) => t.to.name).join(", ")}}`);
     if (DRY) console.log(`DRY ${{KEY}}: ${{f.status.name}} -> ${{done.to.name}} (transition ${{done.id}})`);
     else {{
-      const moved = await page.fetch(`/rest/api/3/issue/${{KEY}}/transitions`, {{ method: "POST", headers: json, body: JSON.stringify({{ transition: {{ id: done.id }} }}) }});
-      if (!moved.ok) throw new Error(`${{KEY}} move: ${{moved.status}} ${{moved.body.slice(0, 300)}}`);
       const doc = {{ type: "doc", version: 1, content: [{{ type: "paragraph", content: [{{ type: "text", text: COMMENT }}] }}] }};
-      const said = await page.fetch(`/rest/api/3/issue/${{KEY}}/comment`, {{ method: "POST", headers: json, body: JSON.stringify({{ body: doc }}) }});
-      console.log(said.ok ? `DONE ${{KEY}}` : `DONE ${{KEY}}, comment failed: ${{said.status}}`);
+      const move = (extra) => page.fetch(`/rest/api/3/issue/${{KEY}}/transitions`, {{ method: "POST", headers: json, body: JSON.stringify({{ transition: {{ id: done.id }}, ...extra }}) }});
+      const both = await move({{ update: {{ comment: [{{ add: {{ body: doc }} }}] }} }});
+      if (!both.ok) {{ // some workflows take no comment on the step: then the comment goes first, so a failure leaves the ticket open
+        const said = await page.fetch(`/rest/api/3/issue/${{KEY}}/comment`, {{ method: "POST", headers: json, body: JSON.stringify({{ body: doc }}) }});
+        if (!said.ok) throw new Error(`${{KEY}} comment: ${{said.status}} ${{said.body.slice(0, 300)}}`);
+        const moved = await move({{}});
+        if (!moved.ok) throw new Error(`${{KEY}} commented, not moved: ${{moved.status}} ${{moved.body.slice(0, 300)}}`);
+      }}
+      console.log(`DONE ${{KEY}}`);
     }}
   }}
 }} finally {{ await task.finish({{ keep: [] }}); }}""")

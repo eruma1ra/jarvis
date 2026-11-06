@@ -44,7 +44,7 @@ export async function off(d: SwitchDeps) {
   const agents = await d.claude(["agents", "--json"]);
   try {
     for (const a of JSON.parse(agents.out) as { id?: string; kind: string; state?: string }[])
-      if (a.kind === "background" && a.id && !/failed|stopped|exited|completed/.test(a.state ?? "")) {
+      if (a.kind === "background" && a.id && !/failed|stopped|exited|completed|done/.test(a.state ?? "")) {
         const r = await d.claude(["stop", a.id]);
         if (r.code === 0) snap.bg.push(a.id);
         else out.push(`✗ Фоновая ${a.id}: ${r.out.slice(0, 120)}`);

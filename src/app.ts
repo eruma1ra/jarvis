@@ -12,7 +12,7 @@ import type { Tg } from "./tg";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string }; alerts: Record<string, number>; tickets?: string[]; gatewayFails?: number; whenReady?: Record<string, number> };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string }; alerts: Record<string, number>; tickets?: string[]; whenReady?: Record<string, number> };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
 /** Rows of an alert-watch summary that still need someone. */
@@ -25,12 +25,11 @@ export type AppDeps = {
   paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
   alerts?: () => Promise<string>; papercuts?: () => boolean;
-  tickets?: () => Promise<{ key: string; summary: string }[]>; ping?: (url: string) => Promise<boolean>;
+  tickets?: () => Promise<{ key: string; summary: string }[]>;
   log: (...a: unknown[]) => void;
 };
 
 const CODEX_MARK = "cache/jarvis-codex/out"; // the -o path in the command line of every Codex worker
-const GATEWAY_HEALTH = "https://mcp.neuronet.xsolla.com/health";
 const MEMORY_HEALTH = "http://127.0.0.1:9077/health"; // local Hindsight, LaunchAgent local.hindsight
 const COMMAND = /^\/(on|off|status|away|review|prs|agents|menu|start)(?:@\w+)?(?:\s+(\S+))?\s*$/;
 const WORDS: Record<string, string> = { "📋 pr": "prs", pr: "prs", prs: "prs", "пр": "prs", "пиары": "prs", "🎛 пульт": "status", "пульт": "status", "🤖 агенты": "agents", "агенты": "agents" };
@@ -384,18 +383,6 @@ export function createApp(d: AppDeps) {
       await tg.send(t.work, `📌 <b>${esc(x.key)}</b> ${esc(x.summary)}`, [[{ label: "▶️ Взять", data: `t:take:${x.key}` }, { label: "🌐 Открыть", url: `https://xsolla.atlassian.net/browse/${x.key}` }]], { html: true });
   }
 
-  /** Every 15 min: one line when the Neuronet gateway goes down and one when it is back. Our own lost network says nothing. */
-  async function gatewayOnce() {
-    if (state.off || !d.ping) return;
-    const up = await d.ping(GATEWAY_HEALTH);
-    if (!up && !(await d.ping("https://github.com"))) return;
-    const was = state.gatewayFails ?? 0;
-    state.gatewayFails = up ? 0 : was + 1;
-    save();
-    if (state.gatewayFails === 2) await tg.send(t.alerts, "🔴 Neuronet не отвечает.");
-    if (up && was >= 2) await tg.send(t.alerts, "🟢 Neuronet снова отвечает.");
-  }
-
   const isSwitch = (u: any) => allowed(cfg, u.message?.from, u.message?.chat) && /^\/(on|off)\b/.test(u.message?.text ?? "");
   const updates = (timeout: number) => tg.call<any[]>("getUpdates", { offset: state.offset, timeout, allowed_updates: ["message", "callback_query", "my_chat_member"] });
 
@@ -427,6 +414,6 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, ticketsOnce, gatewayOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, ticketsOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

@@ -88,7 +88,6 @@ const tickets = (cfg: Config) => async () => {
   if (!json) throw new Error(text.slice(0, 200) || "пустой ответ");
   return JSON.parse(json) as { key: string; summary: string }[];
 };
-const ping = async (url: string) => { try { return (await fetch(url, { signal: AbortSignal.timeout(10_000) })).ok; } catch { return false; } };
 
 async function cronSession(cfg: Config, prompt: string, allowed: (input: any) => boolean, tool = "mcp__neuronet__neuronet_cron") {
     let text = "";
@@ -140,6 +139,10 @@ async function setup() {
   const topics = (cfg.topics ?? {}) as Topics;
   for (const [k, name] of names)
     if (!topics[k]) topics[k] = (await tg.call("createForumTopic", { chat_id: group, name })).message_thread_id;
+  for (const k of Object.keys(topics).filter((x) => !names.some(([n]) => n === x))) { // a removed agent: its topic closes, its messages stay
+    await tg.call("closeForumTopic", { chat_id: group, message_thread_id: topics[k] }).catch((e) => console.log(`Тема ${k}: ${e}`));
+    delete topics[k];
+  }
   cfg.topics = topics;
   write("config.json", cfg);
   await tg.call("setMyCommands", {
@@ -173,7 +176,7 @@ async function run() {
   const tg = telegram(token(), () => cfg.groupId!);
   const app = createApp({
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), ping, log,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), log,
     papercuts: () => existsSync(PAPERCUTS) && statSync(PAPERCUTS).size > 0,
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
@@ -185,9 +188,9 @@ async function run() {
   setTimeout(alertsTick, 60_000);
   setInterval(alertsTick, 3_600_000);
   setInterval(() => app.papercutsOnce().catch((e) => log("papercuts", String(e))), 86_400_000);
-  const quarter = () => { app.ticketsOnce().catch((e) => log("tickets", String(e))); app.gatewayOnce().catch((e) => log("gateway", String(e))); };
-  setTimeout(quarter, 90_000);
-  setInterval(quarter, 900_000);
+  const ticketsTick = () => app.ticketsOnce().catch((e) => log("tickets", String(e)));
+  setTimeout(ticketsTick, 90_000);
+  setInterval(ticketsTick, 900_000);
   await app.poll();
 }
 

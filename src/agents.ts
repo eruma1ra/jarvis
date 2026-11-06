@@ -6,5 +6,4 @@ export const AGENTS: Agent[] = [
   { id: "infra", title: "Инфра", icon: "🧰", brief: "infra.md", go: "Разбери ~/.claude/papercuts.md." },
   { id: "models", title: "Модели", icon: "🎚", brief: "models.md", go: "Покажи, на чём сейчас работают модели: кроны, чаты, пикер, агенты фабрики. Что сломано и что дорого. Ничего не меняй, пришли отчёт." },
   { id: "tickets", title: "Тикеты", icon: "🎫", brief: "tickets.md", go: "Посмотри мои открытые тикеты. По каждому одна строка: что дальше. В Jira ничего не меняй." },
-  { id: "sre", title: "SRE", icon: "🛰", brief: "sre.md", go: "Проверь Neuronet: гейтвей, кроны, алерты за сутки. Что сломано и почему. Ничего не меняй, пришли отчёт." },
 ];

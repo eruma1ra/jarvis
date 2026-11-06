@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Entry: `bun src/main.ts` runs the service, `bun src/main.ts setup` binds the group and creates the topics.
+// Entry: `bun src/main.ts` runs the service, `setup` binds the group and creates the topics, `photo <file.jpg>` sets the bot's photo.
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -141,6 +141,16 @@ async function setup() {
   console.log("Готово:", JSON.stringify(topics));
 }
 
+/** Telegram takes a bot's photo only as a fresh JPG upload, so this is the one multipart call here. */
+async function photo(file: string) {
+  const form = new FormData();
+  form.set("photo", JSON.stringify({ type: "static", photo: "attach://file" }));
+  form.set("file", Bun.file(file));
+  const r = (await (await fetch(`https://api.telegram.org/bot${token()}/setMyProfilePhoto`, { method: "POST", body: form })).json()) as any;
+  if (!r.ok) throw new Error(`setMyProfilePhoto: ${r.description}`);
+  console.log("Фото бота обновлено.");
+}
+
 async function run() {
   const cfg = read<Config>("config.json", {});
   if (!cfg.ownerId || !cfg.groupId || !cfg.topics) throw new Error("Нет ownerId, groupId или тем: сначала `setup`. Без них служба не стартует.");
@@ -167,5 +177,5 @@ async function run() {
 if (import.meta.main) {
   mkdirSync(DIR, { recursive: true, mode: 0o700 });
   chmodSync(DIR, 0o700);
-  (process.argv[2] === "setup" ? setup() : run()).catch((e) => { console.error(String(e)); process.exit(1); });
+  (process.argv[2] === "setup" ? setup() : process.argv[2] === "photo" ? photo(process.argv[3]!) : run()).catch((e) => { console.error(String(e)); process.exit(1); });
 }

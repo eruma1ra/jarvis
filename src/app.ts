@@ -27,6 +27,7 @@ export type AppDeps = {
   log: (...a: unknown[]) => void;
 };
 
+const CODEX_MARK = "jarvis-codex"; // in the command line of every Codex worker: codex-work.sh keeps its output under this folder
 const COMMAND = /^\/(on|off|status|away|review|prs|menu|start)(?:@\w+)?(?:\s+(\S+))?\s*$/;
 const WORDS: Record<string, string> = { "📋 pr": "prs", pr: "prs", prs: "prs", "пр": "prs", "пиары": "prs", "🎛 пульт": "status", "пульт": "status" };
 const clock = () => new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Vladivostok" });
@@ -113,6 +114,7 @@ export function createApp(d: AppDeps) {
     getSnapshot: () => state.off, setSnapshot: (s) => { state.off = s; save(); },
     resume: (keys) => keys.forEach((k) => { const r = state.sessions[k]; if (r) sessions.send(r, "Работу прервал выключатель. Продолжай с того места, где остановился."); }),
     claude: (args) => d.sh(["claude", ...args]),
+    stopCodex: () => d.sh(["pkill", "-f", CODEX_MARK]),
   });
 
   async function panel(): Promise<{ text: string; rows: Btn[][] }> {
@@ -123,6 +125,7 @@ export function createApp(d: AppDeps) {
       const n = (b: string) => prs.filter((p) => bucket(p) === b).length;
       out.push(`📋 PR: 🟢 ${n("ready")} · 🟡 ${n("work")} · 🔴 ${n("stuck")} · 🚀 ${n("queue")}`, `🏭 Paperclip: ${conveyorOn ? "работает" : "на паузе"}`);
     } catch (e) { out.push(`🏭 Paperclip не отвечает: ${esc(String(e).slice(0, 100))}`); }
+    if ((await d.sh(["pgrep", "-f", CODEX_MARK])).code === 0) out.push("🤖 Рабочие Codex заняты");
     const live = Object.values(state.sessions).filter((x) => !x.closed).map((r) => `▫️ ${esc(r.title)}: ${esc(sessions.status(r))}`);
     if (live.length) out.push("", "<b>Сессии</b>", ...live);
     return { text: out.join("\n"), rows: [

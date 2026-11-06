@@ -126,6 +126,7 @@ test("/off stops everything, /on restores what was on, plain text while off gets
   expect(h.state.off.sessions).toEqual([String(topics.work)]);
   expect(h.pc.hits).toEqual(["/reviews/stop {}", `/conveyor/power {"on":false}`]);
   expect(h.cronCalls).toEqual([{ on: false, ids: undefined }]);
+  expect(h.shCalls).toContainEqual(["pkill", "-f", "jarvis-codex"]);
   expect(h.tg.sent(topics.pr).join("\n")).toContain("Выключено");
   await h.app.onUpdate(h.tg.text("ещё", topic(topics.work)));
   await h.settle();

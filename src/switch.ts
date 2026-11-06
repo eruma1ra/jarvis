@@ -11,6 +11,7 @@ export type SwitchDeps = {
   getSnapshot: () => Snapshot | null; setSnapshot: (s: Snapshot | null) => void;
   resume: (keys: string[]) => void;
   claude: (args: string[]) => Promise<{ code: number; out: string }>;
+  stopCodex: () => Promise<unknown>;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>;
 };
 
@@ -30,7 +31,7 @@ export async function off(d: SwitchDeps) {
   d.setSnapshot(snap);
   snap.sessions = await d.sessions.abortAll();
   d.setSnapshot(snap);
-  const out = [`✓ Сессии: прервано ${snap.sessions.length}`];
+  const out = [`✓ Сессии: прервано ${snap.sessions.length}`, await line("Рабочие Codex", d.stopCodex)];
   try {
     const st = (await (await fetch(`${d.paperclip}/reviews/state.json`, { signal: AbortSignal.timeout(30_000) })).json()) as any;
     snap.conveyorOn = st.conveyorOn ?? null;

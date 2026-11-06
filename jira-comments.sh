@@ -14,7 +14,7 @@ try {
     const r = await page.fetch(`/rest/api/3/issue/${key}/comment?orderBy=-created&maxResults=1`);
     if (!r.ok) continue;
     const c = JSON.parse(r.body).comments?.[0];
-    if (!c || c.author?.accountId === ME || c.author?.accountType === "app") continue;
+    if (!c || c.author?.accountId === ME || c.author?.accountType === "app" || /\bbot\b|automation/i.test(c.author?.displayName ?? "")) continue;
     out.push({ id: `jira-${key}-${c.id}`, source: "jira", who: c.author?.displayName ?? "?", where: key, url: `https://xsolla.atlassian.net/browse/${key}?focusedCommentId=${c.id}` });
   }
 } finally { await task.finish({ keep: [] }); }

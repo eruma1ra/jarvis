@@ -45,7 +45,7 @@ const WORDS: Record<string, string> = { "📋 pr": "prs", "📋 все pr": "prs
 const HOPS = 5; // agents talking in a circle burn his plan with nobody watching: after this many, the next message waits for a press
 const WORK_WORDS: Record<string, string> = {
   "🧭 что дальше": "Что мне делать дальше? Посмотри мои тикеты, мои PR, Входящие и сессии. Выбери 3–5 шагов, важное первым, и вызови `offer`. Только моя работа. Сам ничего не начинай.",
-  "🥊 разнести план": "Разнеси последний план из этой темы. Отдай его на разнос другим моделям: `neuronet_submit` с текстом `READ ONLY. Через neuronet_llm_consult найди дыры в плане: ...`. Верни только дыры, по важности.",
+  "🥊 разнести план": "Разнеси последний план из этой темы другими моделями: `~/.local/share/jarvis/codex-work.sh ~/Documents/Job/neuronet \"Найди дыры в этом плане, файлы не меняй: ...\" --new` и `neuronet_submit` с `model` `openrouter/deepseek/deepseek-v4.1-flash` и текстом `READ ONLY. Найди дыры в этом плане: ...`. Верни только дыры, по важности.",
 };
 const SECTION_WORDS: Record<string, Section> = { "🛟 service desk": "sd", "🗂 всё остальное": "rest" };
 const FUSES = /src\/guard\.ts|src\/sessions\.ts|bin\/gh|brief\/control\.md/;

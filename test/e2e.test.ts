@@ -1085,3 +1085,46 @@ test("the browser: one yes per internal site for the task, every click on a site
   expect(h.tg.calls.filter((c) => c.method === "sendMessage" && c.p.message_thread_id === topics.questions).length).toBe(2);
 });
 
+test("Входящие: the first read only remembers, a new item is one line and a place in the list, and the agent gets a link, not the text", async () => {
+  let read: any[] = [{ id: "slack-1", source: "slack", who: "Никита", where: "#x", url: "https://s/1" }];
+  const said: string[] = [];
+  h = harness({ inbox: async () => read, turn: async function* (t) { said.push(t); yield result("ok"); } } as any);
+  await h.app.inboxOnce();
+  const panel = () => h.tg.sent(topics.inbox);
+  expect(panel().at(-1)).toContain("Входящие: 0");
+  read = [...read, { id: "slack-2", source: "slack", who: "Лена", where: "DM", url: "https://s/2" }, { id: "gh-3-mention", source: "github", who: "упомянули", where: "neuronet", title: "fix", url: "https://g/3" }];
+  await h.app.inboxOnce();
+  await h.app.inboxOnce();
+  expect(panel().filter((x) => x.includes("Новое: 2")).length).toBe(1);
+  expect(h.q.started.length).toBe(0);
+  await h.app.onUpdate(h.tg.press("i:open:slack-2"));
+  const edit = () => h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p;
+  expect(edit().text).toContain("Лена · DM");
+  expect(edit().reply_markup.inline_keyboard.flat().map((b: any) => b.text)).toEqual(["▶️ Разобрать", "🌐 Открыть", "🚫 Убрать", "⬅️ Назад"]);
+  await h.app.onUpdate(h.tg.press("i:go:slack-2"));
+  await h.settle();
+  expect(said[0]).toContain("Ссылка: https://s/2");
+  expect(h.state.inboxList!.map((x) => x.id)).toEqual(["gh-3-mention"]);
+  await h.app.onUpdate(h.tg.press("i:skip:gh-3-mention"));
+  expect(h.state.inboxList).toEqual([]);
+  await h.app.onUpdate(h.tg.press("i:open:slack-2"));
+  expect(toastOf()).toContain("Уже разобрано");
+  h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
+  read = [...read, { id: "slack-9", source: "slack", who: "x", where: "y", url: "z" }];
+  await h.app.inboxOnce();
+  expect(h.state.inboxList).toEqual([]);
+});
+
+test("a comment by someone else on a ticket that moved joins Входящие", async () => {
+  let open = [{ key: "IEO-1", summary: "a", updated: "1" }];
+  const asked: string[][] = [];
+  h = harness({ tickets: async () => open, inbox: async () => [], jiraComments: async (k: string[]) => { asked.push(k); return [{ id: "jira-IEO-1-7", source: "jira", who: "Аня", where: "IEO-1", url: "u" }]; } } as any);
+  await h.app.inboxOnce();
+  await h.app.ticketsOnce();
+  expect(asked.length).toBe(0);
+  open = [{ key: "IEO-1", summary: "a", updated: "2" }];
+  await h.app.ticketsOnce();
+  expect(asked).toEqual([["IEO-1"]]);
+  expect(h.state.inboxList!.map((x) => x.id)).toEqual(["jira-IEO-1-7"]);
+});
+

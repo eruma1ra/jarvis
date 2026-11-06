@@ -1,0 +1,61 @@
+// Входящие: what people want from him, from Slack, GitHub, Jira and Neuronet mail. Pure: raw answers in, items and screens out.
+// Telegram is someone else's server, so an item carries who, where and a link, never the text of a message.
+import { esc, short, type Btn } from "./conveyor";
+
+export type Item = { id: string; source: "slack" | "github" | "jira" | "mail"; who: string; where: string; title?: string; url: string };
+const ICON: Record<Item["source"], string> = { slack: "💬", github: "🐙", jira: "🎫", mail: "✉️" };
+const NAME: Record<Item["source"], string> = { slack: "Slack", github: "GitHub", jira: "Jira", mail: "Почта Neuronet" };
+const text = (raw: unknown) => (Array.isArray(raw) ? raw : (raw as any)?.content ?? []).map((b: any) => b?.text ?? "").join("");
+
+/** A detailed Slack search result: blocks of "Channel:", "From:", "Message_ts:", "Permalink:". Bots and his own messages are not for him. */
+export function parseSlack(raw: unknown, me: string): Item[] {
+  const body = (() => { const t = text(raw); try { return String(JSON.parse(t).results); } catch { return t; } })();
+  return body.split(/^### Result \d+ of \d+$/m).slice(1).flatMap((b: string): Item[] => {
+    const from = /^From: (.+?)(?: <[^>]*>)? \(ID: (\w+)\)(.*)$/m.exec(b), ts = /^Message_ts: (\S+)/m.exec(b), url = /^Permalink: \[link\]\(([^)]+)\)/m.exec(b);
+    const channel = /^Channel: (.+?) \(ID:/m.exec(b)?.[1] ?? "?";
+    if (!from || !ts || !url || from[2] === me || /\[BOT\]/.test(from[3]!)) return [];
+    return [{ id: `slack-${ts[1]}`, source: "slack", who: from[1]!, where: channel, url: url[1]!.replace(/\\\//g, "/") }];
+  });
+}
+
+const ASKS: Record<string, string> = { mention: "упомянули", assign: "назначили" };
+/** `gh api notifications`, only on his own PRs: other people's PRs are not our work, review requests included. */
+export function parseGithub(out: string, mine: Set<string>): Item[] {
+  let list: any[];
+  try { list = JSON.parse(out); } catch { return []; }
+  return (Array.isArray(list) ? list : []).flatMap((n): Item[] => {
+    const ask = ASKS[n.reason];
+    if (!ask || !n.subject?.url) return [];
+    const url = String(n.subject.url).replace("https://api.github.com/repos/", "https://github.com/").replace("/pulls/", "/pull/");
+    return mine.has(url) ? [{ id: `gh-${n.id}-${n.reason}`, source: "github", who: ask, where: String(n.repository?.name ?? "?"), title: String(n.subject.title ?? ""), url }] : [];
+  });
+}
+
+/** Neuronet mail between sessions and colleagues. The body is untrusted data and stays out. */
+export const parseMail = (raw: unknown): Item[] =>
+  [...String(text(raw) || raw || "").matchAll(/<message correlation_id="([^"]+)" from_email="([^"]+)" from_harness="([^"]+)"/g)]
+    .map((m) => ({ id: `mail-${m[1]}`, source: "mail" as const, who: m[2]!, where: m[3]!, url: "https://neuronet.xsolla.com" }));
+
+const line = (x: Item) => `${ICON[x.source]} ${short(x.title ? `${x.where} ${x.title}` : `${x.who} · ${x.where}`, 30)}`;
+
+export function inboxHome(list: Item[], when: string) {
+  const n = (s: Item["source"]) => list.filter((x) => x.source === s).length;
+  const counts = (Object.keys(ICON) as Item["source"][]).filter((s) => n(s)).map((s) => `${ICON[s]} ${n(s)}`).join(" · ");
+  const head = list.length ? `📥 <b>Входящие: ${list.length}</b>\n${counts}\n\nНажми: там кто, где и кнопки.` : "📥 <b>Входящие: 0</b>\nНичего не ждёт.";
+  const rows: Btn[][] = list.slice(0, 20).map((x) => [{ label: line(x), data: `i:open:${x.id}` }]);
+  return { text: `${head}\n\n<i>Обновлено ${when}</i>`, rows, key: head + JSON.stringify(rows) };
+}
+
+export function inboxCard(x: Item) {
+  return {
+    text: [`${ICON[x.source]} <b>${NAME[x.source]}</b>`, esc(`${x.who} · ${x.where}`), ...(x.title ? [esc(short(x.title, 200))] : []), "", "<b>▶️ Разобрать: агент прочитает и предложит ответ.</b>"].join("\n"),
+    rows: [
+      [{ label: "▶️ Разобрать", data: `i:go:${x.id}`, style: "success" }] as Btn[],
+      [{ label: "🌐 Открыть", url: x.url }, { label: "🚫 Убрать", data: `i:skip:${x.id}` }] as Btn[],
+      [{ label: "⬅️ Назад", data: "i:home" }] as Btn[],
+    ],
+  };
+}
+
+/** The job for the agent: a link and a kind, the text it reads itself, as data. */
+export const inboxJob = (x: Item) => `Разбери входящее. Источник: ${NAME[x.source]}. От кого: ${x.who}. Где: ${x.where}. Ссылка: ${x.url}.`;

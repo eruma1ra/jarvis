@@ -6,6 +6,7 @@ import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, TOPICS, type Agent } from "./agents";
 import { board, bucket, canBypass, canLand, enqueue, esc, facts, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Run } from "./conveyor";
+import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
 import { SECTIONS, browse, jiraCard, jiraCount, jiraHome, jiraSection, jiraStatuses, jiraTickets, loneTicket, sectionOf, sweepRows, type Section, type Ticket } from "./jira";
 import { sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
@@ -13,7 +14,7 @@ import type { Tg } from "./tg";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboards?: Record<string, string> };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string; pinned?: boolean }; jira?: { id: number; key: string; pinned?: boolean }; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string; pinned?: boolean }; jira?: { id: number; key: string; pinned?: boolean }; inbox?: { id: number; key: string; pinned?: boolean }; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
 /** Rows of an alert-watch summary that still need someone. */
@@ -25,8 +26,9 @@ export type AppDeps = {
   query: SessionDeps["query"]; env: () => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
   paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
-  alerts?: () => Promise<string>; papercuts?: () => string[]; inbox?: string;
+  alerts?: () => Promise<string>; papercuts?: () => string[]; files?: string;
   said?: (sessionId: string) => string; // what a chat wrote itself in the last hours
+  inbox?: () => Promise<Item[]>; jiraComments?: (keys: string[]) => Promise<Item[]>;
   booted?: string; exit?: () => void; // the commit this process runs, and how it leaves so that KeepAlive starts the new code
   tickets?: () => Promise<Ticket[]>;
   log: (...a: unknown[]) => void;
@@ -61,6 +63,7 @@ export function createApp(d: AppDeps) {
   const fixing = new Set<string>(); // PRs a 🛠 is starting a worker on
   let boardHeld = 0; // while he reads a PR card in the pinned list, the tick does not turn it back into the list
   let jiraHeld = 0;  // the same for the Jira topic
+  let inboxHeld = 0;
   const run = (f: () => Promise<unknown>) => (chain = chain.then(f).catch((e) => log("run", String(e))));
 
   const sessions = makeSessions({
@@ -80,6 +83,8 @@ export function createApp(d: AppDeps) {
   const chatDesk = () => Object.assign(desk(undefined, "Jarvis", "jarvis.md"), { cwd: root, self: true });
   const topicUrl = (thread: number) => `https://t.me/c/${String(chat()).replace(/^-100/, "")}/${thread}`;
   const agentDesk = (a: Agent) => desk(t[a.id], a.title, a.brief);
+  /** What a start says to an agent. The inbox agent gets the list as links; the service holds it, the agent reads the rest itself. */
+  const goText = (a: Agent) => (a.id === "inbox" ? `${a.go}\n${(state.inboxList ?? []).map(inboxJob).join("\n") || "Список пуст."}` : a.go);
   const jiraAgent = () => AGENTS.find((a) => a.id === "tickets" && t[a.id]);
   /** Service Desk goes to the Jira agent, any other ticket gets its own topic through the coordinator. */
   const ticketDesk = (key: string) => { const j = jiraAgent(); return j && sectionOf(key) === "sd" ? agentDesk(j) : coordinator(); };
@@ -211,6 +216,7 @@ export function createApp(d: AppDeps) {
       out.push(`📋 PR: 🟢 ${n("ready")} · 🔵 ${n("work")} · 🔴 ${n("stuck")} · 🟡 ${n("queue")}`, `🏭 Paperclip: ${conveyorOn ? "работает" : "на паузе"}`);
       const list = state.ticketList ?? [];
       out.push(`🎫 Jira: ${jiraCount(list)}`);
+      if (state.inboxList?.length) out.push(`📥 Входящие: ${state.inboxList.length}`);
     } catch (e) { out.push(`🏭 Paperclip не отвечает: ${esc(String(e).slice(0, 100))}`); }
     if ((await d.sh(["pgrep", "-f", CODEX_MARK])).code === 0) out.push("🤖 Рабочие Codex заняты");
     out.push((await d.sh(["curl", "-sf", "-m", "2", MEMORY_HEALTH])).code === 0 ? "🧠 Память: работает" : "🧠 Память не отвечает");
@@ -248,7 +254,7 @@ export function createApp(d: AppDeps) {
   const listBoard = async () => board((await openPrs(d.paperclip, d.sh)).prs, clock(), waiting());
 
   /** A pinned list, rewritten in place: no notification, always current. */
-  async function pinned(slot: "board" | "jira", thread: number | undefined, b: { text: string; rows: Btn[][]; key: string }) {
+  async function pinned(slot: "board" | "jira" | "inbox", thread: number | undefined, b: { text: string; rows: Btn[][]; key: string }) {
     let s = state[slot];
     if (s?.key !== b.key) {
       if (!s || !(await tg.edit(s.id, b.text, b.rows))) {
@@ -263,8 +269,26 @@ export function createApp(d: AppDeps) {
   async function liveBoard(prs: Pr[], stale = false) { if (Date.now() >= boardHeld) await pinned("board", t.pr, board(prs, clock(), waiting(), stale)); }
   const home = () => jiraHome(state.ticketList ?? [], clock(state.ticketsAt), !!state.ticketsFailed);
   async function liveJira() { if (Date.now() >= jiraHeld) await pinned("jira", t.tickets ?? t.work, home()); }
+  const inboxPanel = () => inboxHome(state.inboxList ?? [], clock());
+  async function liveInbox() { if (t.inbox && Date.now() >= inboxHeld) await pinned("inbox", t.inbox, inboxPanel()); }
+  /** New items join the list; one short line says so, and the line before it goes, so the topic does not fill up. The first read only remembers. */
+  async function addInbox(read: Item[]) {
+    if (!t.inbox) return;
+    const first = !state.inboxSeen;
+    const seen = new Set(state.inboxSeen ?? []);
+    const fresh = first ? [] : read.filter((x) => !seen.has(x.id));
+    state.inboxList = [...fresh, ...(state.inboxList ?? [])].slice(0, 50);
+    state.inboxSeen = [...seen, ...read.map((x) => x.id)].slice(-3000);
+    save();
+    if (fresh.length) {
+      if (state.inboxPing) await tg.call("deleteMessage", { chat_id: chat(), message_id: state.inboxPing }).catch(() => {});
+      state.inboxPing = (await tg.send(t.inbox, `📥 Новое: ${fresh.length}`)).message_id;
+      save();
+    }
+    await liveInbox();
+  }
   /** A list lives pinned in its own topic. Pressed there it comes down to his thumb; anywhere else a copy comes, one at a time. */
-  async function bring(slot: "board" | "jira", home: number | undefined, thread: number | undefined, b: { text: string; rows: Btn[][]; key: string }) {
+  async function bring(slot: "board" | "jira" | "inbox", home: number | undefined, thread: number | undefined, b: { text: string; rows: Btn[][]; key: string }) {
     const drop = (id?: number) => (id ? tg.call("deleteMessage", { chat_id: chat(), message_id: id }).catch(() => {}) : undefined);
     if (thread === home) { await drop(state[slot]?.id); delete state[slot]; await pinned(slot, home, b); return state[slot]!.id; }
     await drop(state.copies?.[slot]);
@@ -430,7 +454,7 @@ export function createApp(d: AppDeps) {
     if (isOff()) return void (await tg.send(thread, "Выключено. /on включает."));
     if (text && !media && cards.reply(thread, text, m.reply_to_message?.message_id)) return;
     if (media) {
-      const path = d.inbox ? await tg.file(media.file_id, d.inbox).catch((e) => { log("file", String(e)); return null; }) : null;
+      const path = d.files ? await tg.file(media.file_id, d.files).catch((e) => { log("file", String(e)); return null; }) : null;
       if (!path) return void (await tg.send(thread, "Файл не скачался. Telegram отдаёт ботам файлы до 20 МБ."));
       text = `${text}\n\n[Он прислал файл: ${path}. Открой его инструментом Read.]`.trim();
     }
@@ -439,7 +463,7 @@ export function createApp(d: AppDeps) {
     const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);
     if (agent) {
       const key = text.toLowerCase();
-      if (key === "▶️ запустить") return void (agentDesk(agent).busy ? await tg.send(thread, "Уже работает.") : sessions.send(agentDesk(agent), agent.go));
+      if (key === "▶️ запустить") return void (agentDesk(agent).busy ? await tg.send(thread, "Уже работает.") : sessions.send(agentDesk(agent), goText(agent)));
       if (key === "⏹ остановить") { sessions.stop(agentDesk(agent)); await cards.cancelThread(thread); return void (await tg.send(thread, "⏹ Остановлен.")); }
       return sessions.send(agentDesk(agent), text);
     }
@@ -469,7 +493,7 @@ export function createApp(d: AppDeps) {
       if (isOff()) return void (await toast("Выключено. Сначала включи."));
       const list = AGENTS.filter((a) => t[a.id] && (what === "all" || a.id === ref));
       if (what === "stop") for (const a of list) { sessions.stop(agentDesk(a)); await cards.cancelThread(t[a.id]); }
-      else list.filter((a) => !agentDesk(a).busy).forEach((a) => sessions.send(agentDesk(a), a.go));
+      else list.filter((a) => !agentDesk(a).busy).forEach((a) => sessions.send(agentDesk(a), goText(a)));
       await toast(what === "stop" ? "⏹ Остановлен" : what === "all" ? "🚀 Запущены" : "▶️ Запущен");
       return redraw();
     }
@@ -519,6 +543,22 @@ export function createApp(d: AppDeps) {
       if (agentDesk(jira).busy) return void (await toast("Агент Jira уже работает"));
       sessions.send(agentDesk(jira), SECTIONS[ref as Section].go);
       return void (await toast(`▶️ Обход: ${SECTIONS[ref as Section].title}`));
+    }
+    if (ns === "i") {
+      const hold = (ms: number) => { if (msg === state.inbox?.id) { inboxHeld = Date.now() + ms; state.inbox.key = ""; } };
+      const home = async () => { hold(0); const b = inboxPanel(); await tg.edit(msg, b.text, b.rows); };
+      const x = state.inboxList?.find((y) => y.id === ref);
+      const drop = () => { state.inboxList = (state.inboxList ?? []).filter((y) => y.id !== ref); save(); };
+      if (what === "home") { await toast(); return home(); }
+      if (!x) { await toast("Уже разобрано"); return home(); }
+      if (what === "open") { hold(600_000); await toast(); const c = inboxCard(x); return void (await tg.edit(msg, c.text, c.rows)); }
+      if (what === "skip") { drop(); await toast("🚫 Убрано"); return home(); }
+      const agent = AGENTS.find((a) => a.id === "inbox" && t[a.id]);
+      if (isOff() || !agent) return void (await toast("Выключено"));
+      sessions.send(agentDesk(agent), inboxJob(x));
+      drop();
+      await toast("▶️ Разбирает");
+      return home();
     }
     if (ns === "u") {
       const redraw = async () => { const b = await listBoard(); await tg.edit(msg, b.text, b.rows); };
@@ -646,6 +686,12 @@ export function createApp(d: AppDeps) {
     save();
   }
 
+  /** Every 15 min: what people want from him. Only cards: nothing starts until he presses. */
+  async function inboxOnce() {
+    if (isOff() || !d.inbox) return;
+    await addInbox(await d.inbox());
+  }
+
   /** Every 15 min: the list in the Jira topic, and a card with a start button for each new ticket. Nothing starts until he presses.
    *  The first run only remembers what is already there. */
   async function ticketsOnce() {
@@ -653,7 +699,10 @@ export function createApp(d: AppDeps) {
     const read = await d.tickets().catch((e) => e as Error);
     if (read instanceof Error) { state.ticketsFailed = true; save(); await liveJira(); throw read; }
     const open = read.filter((x) => /^[A-Z][A-Z0-9]+-\d+$/.test(x.key));
+    const before = new Map((state.ticketList ?? []).map((x) => [x.key, x.updated]));
+    const moved = open.filter((x) => before.has(x.key) && before.get(x.key) !== x.updated).map((x) => x.key);
     Object.assign(state, { ticketList: open, ticketsAt: Date.now(), ticketsFailed: false });
+    if (moved.length && d.jiraComments) await d.jiraComments(moved).then(addInbox, (e) => log("comments", String(e)));
     const known = new Set(state.tickets ?? open.map((x) => x.key));
     for (const x of open.filter((y) => !known.has(y.key))) {
       const s = sectionOf(x.key);
@@ -707,6 +756,6 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, ticketsOnce, sweepOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

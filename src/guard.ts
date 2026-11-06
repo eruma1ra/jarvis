@@ -18,7 +18,8 @@ const HIS_BUTTON = ghPr("merge|ready|close|reopen");
 const OPEN_PR = ghPr("create|new");
 const PR_API = /enqueuePullRequest|enablePullRequestAutoMerge|mergePullRequest|markPullRequestReadyForReview|createPullRequest|mergeBranch|\/pulls\/\d+\/merge\b|\/merges\b/;
 const PR_REST = /\bapi\b.*\/pulls\b.*(?:-X\s*POST|--method\s+POST|\s-[fF]\s|--field|--raw-field|--input)|\bcurl\b.*api\.github\.com.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request|\s-d\s|--data)/;
-const COMMENT = new RegExp(String.raw`\bgh${FLAGS}\s+(pr\s+comment|pr\s+review|pr\s+edit|issue\s+(?:comment|create|close|edit))\b(?:\s+(\S+))?`); // pr edit: a title is a merge switch in automations
+const NOT_OURS = ghPr("review"); // the work is his alone: other people's PRs are not ours to review
+const COMMENT = new RegExp(String.raw`\bgh${FLAGS}\s+(pr\s+comment|pr\s+edit|issue\s+(?:comment|create|close|edit))\b(?:\s+(\S+))?`); // pr edit: a title is a merge switch in automations
 const API_WRITE = /\bapi\b(?!\s+graphql\b).*(?:\s-f|--field|--raw-field|--input|(?:-X|--method)[=\s]*(?:POST|PUT|PATCH|DELETE))|\bapi\b.*\bgraphql\b.*\bmutation\b/i;
 // Only the service starts agents: a session starting one is a session /off cannot reach.
 const STARTS_AGENT = new RegExp(String.raw`(?:^|[\s;&|/])(?:claude|codex)${FLAGS}\s+(?:-p\b|--print\b|--bg\b|--background\b|--routine\b|--resume\b|--continue\b|-r\b|-c\b|e\b|exec\b|resume\b|review\b|cloud\b|fork\b|agents\b|respawn\b|queue\b|mcp\b)`);
@@ -59,6 +60,7 @@ function bash(command: string, self?: boolean): Verdict {
   if (/\bJARVIS_OK\b/.test(command)) return { action: "deny", reason: "Этот флаг ставит только служба после его кнопки." };
   if (HIS_BUTTON.test(flat) || PR_API.test(flat) || PR_REST.test(flat))
     return { action: "deny", reason: "Вливает, ставит в очередь и открывает из драфта только Элимир кнопкой в Telegram. Открой PR драфтом и скажи, что проверить." };
+  if (NOT_OURS.test(flat)) return { action: "deny", reason: "Чужие PR не ревьюим: вся работа только для Элимира." };
   if (OPEN_PR.test(flat) && !/\s(?:--draft|-d)(?:[\s=]|$)/.test(plain)) return { action: "deny", reason: "PR открывай только драфтом: `gh pr create --draft`." };
   const noStart: Verdict = { action: "deny", reason: "Агентов запускает только Элимир кнопкой. `codex-work.sh` разрешён." };
   if (STARTS_AGENT.test(flat) || DETACHED.test(flat)) return noStart;

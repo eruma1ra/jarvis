@@ -6,7 +6,7 @@ import { createApp, newState, type AppDeps } from "../src/app";
 import { telegram } from "../src/tg";
 
 export const OWNER = 7, GROUP = -100, STRANGER = 9;
-export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6, infra: 7, models: 8, tickets: 9 };
+export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6, infra: 7, models: 8, tickets: 9, inbox: 10 };
 
 export function fakeTelegram() {
   const calls: { method: string; p: any }[] = [];
@@ -78,7 +78,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
   writeFileSync(join(dir, "brief/worker.md"), "w");
   writeFileSync(join(dir, "brief/factory.md"), "причину");
   writeFileSync(join(dir, "brief/control.md"), "контроль");
-  for (const f of ["infra", "models", "tickets"]) writeFileSync(join(dir, `brief/${f}.md`), f);
+  for (const f of ["infra", "models", "tickets", "inbox"]) writeFileSync(join(dir, `brief/${f}.md`), f);
   writeFileSync(join(dir, "brief/jira.md"), "jira");
   writeFileSync(join(dir, "brief/jarvis.md"), "jarvis");
   const tgFake = fakeTelegram(), pc = fakePaperclip(o.prs);
@@ -89,7 +89,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
   const cronCalls: any[] = [], shCalls: string[][] = [];
   const app = createApp({
     cfg: { ownerId: OWNER, groupId: GROUP, topics }, state, save() {}, tg, query: q.query as any, env: () => ({}), briefDir: join(dir, "brief"),
-    jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {}, ...((o as any).inbox ? { inbox: (o as any).inbox } : {}),
+    jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {}, ...((o as any).files ? { files: (o as any).files } : {}), ...((o as any).inbox ? { inbox: (o as any).inbox } : {}),
     sh: o.sh ?? (async (c) => { shCalls.push(c); return { code: 0, out: c.includes("agents") ? "[]" : "" }; }),
     crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
     away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}), ...(o.exit ? { exit: o.exit } : {}), ...(o.booted ? { booted: o.booted } : {}),

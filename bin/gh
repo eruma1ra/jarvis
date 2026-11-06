@@ -2,6 +2,7 @@
 # gh for Jarvis sessions, first on their PATH. It sees the real argv, so quoting, scripts and other languages cannot hide
 # a call from it. What only his button may do stops here. JARVIS_OK is set by the service after his press on a card.
 REAL=/opt/homebrew/bin/gh
+OWNER=eruma1ra
 stop() { echo "Jarvis: $1" >&2; exit 126; }
 shopt -s nocasematch # gh takes `-X post` as well
 args=("$@"); words=()
@@ -13,10 +14,28 @@ for ((i = 0; i < ${#args[@]} && ${#words[@]} < 2; i++)); do
   esac
 done
 all=" $* "
+# Who wrote the PR this call is about: no number or link means the PR of the current branch, as for gh itself.
+author() {
+  local who=() repo=() a n
+  for ((n = 0; n < ${#args[@]}; n++)); do
+    a="${args[n]}"
+    case "$a" in
+      -R|--repo) repo=(-R "${args[n + 1]}"); n=$((n + 1)) ;;
+      --repo=*) repo=(-R "${a#--repo=}") ;;
+      https://github.com/*) who=("$a") ;;
+      *) [[ "$a" =~ ^[0-9]+$ ]] && [ ${#who[@]} -eq 0 ] && who=("$a") ;;
+    esac
+  done
+  "$REAL" pr view ${who[@]+"${who[@]}"} ${repo[@]+"${repo[@]}"} --json author -q .author.login 2>/dev/null
+}
 case "${words[*]}" in
   "pr merge"|"pr ready"|"pr close"|"pr reopen") stop "это делает только Элимир кнопкой в Telegram." ;;
   "pr create"|"pr new") [[ "$all" == *" --draft "* || "$all" == *" -d "* ]] || stop "PR открывай только драфтом: gh pr create --draft." ;;
-  "pr comment"|"pr review"|"pr edit"|"issue comment"|"issue create"|"issue close"|"issue edit"|"issue reopen") [ -n "${JARVIS_OK:-}" ] || stop "это уходит от его имени: нужна его кнопка, вызывай gh прямой командой, служба покажет карточку." ;;
+  "pr review") stop "чужие PR не ревьюим: вся работа только для Элимира." ;;
+  "pr comment"|"pr edit")
+    [ -n "${JARVIS_OK:-}" ] || stop "это уходит от его имени: нужна его кнопка, вызывай gh прямой командой, служба покажет карточку."
+    [ "$(author)" = "$OWNER" ] || stop "чужие PR не трогаем: вся работа только для Элимира." ;;
+  "issue comment"|"issue create"|"issue close"|"issue edit"|"issue reopen") [ -n "${JARVIS_OK:-}" ] || stop "это уходит от его имени: нужна его кнопка, вызывай gh прямой командой, служба покажет карточку." ;;
   "repo delete"|"repo edit"|"repo archive"|"repo rename"|"repo create"|"secret set"|"secret delete"|"variable set"|"release create"|"release delete"|"workflow run"|"workflow enable"|"workflow disable") stop "это меняет репозиторий: только Элимир." ;;
   api*)
     case "$all" in

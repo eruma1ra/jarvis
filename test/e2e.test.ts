@@ -1010,7 +1010,7 @@ test("a Codex question comes as a card in Вопросы; a review that stopped 
 test("a photo reaches the agent as a local file, a voice note does not", async () => {
   const dir = mkdtempSync(join(tmpdir(), "inbox-"));
   const said: string[] = [];
-  h = harness({ inbox: dir, turn: async function* (t) { said.push(t); yield result("ok"); } } as any);
+  h = harness({ files: dir, turn: async function* (t) { said.push(t); yield result("ok"); } } as any);
   (h.tg as any).fileHits = 0;
   await h.app.onUpdate(h.tg.text("", { ...topic(topics.work), text: undefined, caption: "вот", photo: [{ file_id: "small" }, { file_id: "big" }] }));
   await h.settle();

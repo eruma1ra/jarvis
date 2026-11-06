@@ -31,7 +31,8 @@ test("bash table", () => {
     ["pnpm lint", "allow"],
     ['git commit -m "fix pnpm test"', "allow"],
     ["gh pr comment 12 --body hi", "card"],
-    ["gh pr review 12 --approve", "card"],
+    ["gh pr review 12 --approve", "deny"],
+    ["gh -R a/b pr review 12 --comment -b x", "deny"],
     ["gh issue comment 3 -b x", "card"],
     ["gh pr edit 3 --title x", "card"],
     // what a clever command looks like

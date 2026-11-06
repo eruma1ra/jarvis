@@ -6,6 +6,7 @@ export const AGENTS: Agent[] = [
   { id: "factory", title: "AI Factory", icon: "🏭", brief: "factory.md", go: "Разбери упавшие заказы за сутки. Найди причину, а не следствие. Ничего не меняй, пришли отчёт." },
   { id: "infra", title: "Инфра", icon: "🧰", brief: "infra.md", go: "Разбери ~/.claude/papercuts.md." },
   { id: "tickets", title: "Jira", icon: "🎫", brief: "jira.md", go: "Сделай обход всех моих тикетов по своей инструкции." },
+  { id: "inbox", title: "Входящие", icon: "📥", brief: "inbox.md", go: "Разбери всё, что ждёт. Что кто хочет и что советуешь." },
   { id: "models", title: "Модели", icon: "🎚", brief: "models.md", go: "Покажи, на чём сейчас работают модели: кроны, чаты, пикер, агенты фабрики. Что сломано и что дорого. Ничего не меняй, пришли отчёт." },
 ];
 
@@ -16,6 +17,7 @@ export const TOPICS: Record<string, { keys: string[][] | null; role: string }> =
   work: { keys: null, role: "Работа: задачи в коде, у каждой своя тема." },
   pr: { keys: [["📋 Все PR", "🔁 Ревью всем"]], role: "PR: чистые ревью и список." },
   tickets: { keys: [["🛟 Service Desk", "🗂 Всё остальное"]], role: "Jira: твои тикеты." },
+  inbox: { keys: null, role: "Входящие: что люди хотят от тебя в Slack, GitHub и Jira." },
   questions: { keys: null, role: "Вопросы: сюда агенты приходят за решением." },
   alerts: { keys: null, role: "Алерты: что надо разобрать." },
   factory: { keys: AGENT_KEYS, role: "AI Factory: разбор упавших заказов." },

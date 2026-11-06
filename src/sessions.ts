@@ -3,10 +3,10 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Cards, Question } from "./cards";
-import { guard, ticketWrites } from "./guard";
+import { BROWSER, browserSites, grantable, guard, ticketWrites } from "./guard";
 import type { Tg } from "./tg";
 
-export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean };
+export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[] };
 type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; tool?: string; since: number; idle?: Timer; typing?: Timer; bg: number };
 
 export type SessionDeps = {
@@ -75,8 +75,13 @@ export function sessions(d: SessionDeps) {
         const who = await holder();
         if (who) return deny(`Над ${keys.join(", ")} уже работает «${who}». Не трогай этот тикет, отметь в отчёте.`);
         if (v.action === "allow") return {};
+        const sites = v.what === BROWSER ? browserSites(String(seen?.command ?? "")) : [];
+        const once = grantable(sites); // one yes per internal site, until the session ends
+        if (once && sites.every((s) => rec.sites?.includes(s))) return {};
         const door = d.door?.(rec) ?? { thread: rec.thread };
-        if (!(await d.cards.approve(door.thread, `${rec.title}\n${v.what}\nКуда: ${v.to}\n\n${v.text}`, { home: rec.thread, ...(door.link ? { link: door.link } : {}) }))) return deny("Элимир запретил это действие.");
+        const note = once ? "\n\n✅ разрешит этот сайт до конца задачи." : "";
+        if (!(await d.cards.approve(door.thread, `${rec.title}\n${v.what}\nКуда: ${v.to}\n\n${v.text}${note}`, { home: rec.thread, ...(door.link ? { link: door.link } : {}) }))) return deny("Элимир запретил это действие.");
+        if (once) { rec.sites = [...new Set([...(rec.sites ?? []), ...sites])]; d.save(); }
         const late = await holder(); // a card can wait for hours
         if (late) return deny(`Пока карточка ждала, над ${keys.join(", ")} начал работать «${late}». Не трогай этот тикет.`);
         // The gh in the session's PATH lets a pressed command through only with this mark; the guard refuses it from a session.
@@ -139,6 +144,7 @@ export function sessions(d: SessionDeps) {
         typing(rec, l, false);
         clearTimeout(l.idle);
         if (live.get(rec.key) === l) live.delete(rec.key);
+        delete rec.sites; // the yes for a site ends with the session
         if (l.queue.length && !l.aborted && !failed) { const rest = l.queue.splice(0); rest.forEach((t) => send(rec, t)); }
       }
     })();

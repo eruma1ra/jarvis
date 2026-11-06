@@ -14,7 +14,7 @@ const AGENT_KEYS = [["▶️ Запустить", "⏹ Остановить"]];
 /** The bottom keyboard of each topic and the one line that installs it. Each topic has only its own buttons; a topic for talking has none. */
 export const TOPICS: Record<string, { keys: string[][] | null; role: string }> = {
   general: { keys: [["📋 PR", "🎫 Jira"], ["🤖 Агенты", "🎛 Пульт"]], role: "Основной: чат с Jarvis. Пиши что угодно, он умеет менять сам себя." },
-  work: { keys: null, role: "Работа: задачи в коде, у каждой своя тема." },
+  work: { keys: [["🧭 Что дальше", "🥊 Разнести план"]], role: "Работа: задачи в коде, у каждой своя тема." },
   pr: { keys: [["📋 Все PR", "🔁 Ревью всем"]], role: "PR: чистые ревью и список." },
   tickets: { keys: [["🛟 Service Desk", "🗂 Всё остальное"]], role: "Jira: твои тикеты." },
   inbox: { keys: null, role: "Входящие: что люди хотят от тебя в Slack, GitHub и Jira." },

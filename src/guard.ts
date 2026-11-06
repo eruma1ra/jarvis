@@ -37,6 +37,11 @@ const WRITES_FILE = /(?<![\d&])>|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod
 const PUSH_PROTECTED = /\bgit(?:\s+-\S+(?:\s+\S+)?)*\s+push\b[^;&|]*(?:\s\+?(?:\S*:)?\+?(?:refs\/heads\/)?(?:main|staging|develop)(?:\s|$)|--all\b|--mirror\b)/;
 const BROWSER_ACT = /\.click\(|\.press\(|\.fill\(|\.dblclick\(|\.type\(|keyboard\.|mouse\.|dispatchEvent|\.cdp\(|\b(?:POST|PUT|PATCH|DELETE)\b|[mM]ethod\W+(?:post|put|patch|delete)\b/;
 const HIS_TELEGRAM = /Profile 3|telegram/i;
+export const BROWSER = "Действие в браузере";
+const SPEAKS_FOR_HIM = /slack\.com|google\.com|atlassian\.net|github\.com|zoom\.us/; // a click there can post or close: every one is a card
+/** The sites a browser script works on. Internal tools get one yes per task; a site where a click speaks for him never does. */
+export const browserSites = (command: string) => [...new Set([...command.matchAll(/https?:\/\/([\w.-]+)/g)].map((m) => m[1]!.toLowerCase()))];
+export const grantable = (sites: string[]) => sites.length > 0 && !sites.some((s) => SPEAKS_FOR_HIM.test(s));
 // One press, one ticket: the card shows exactly what will be closed and what will be said.
 const CLOSE_ONE = /^\s*\S*jira-done\.sh\s+([A-Z][A-Z0-9]+-\d+)\s+("[^"$`\\]*"|'[^']*')\s*$/;
 // A job handed to the Neuronet gateway runs with its own tools, so a write there is a write in his name.
@@ -89,7 +94,7 @@ function bash(command: string, self?: boolean): Verdict {
     if (!one) return { action: "deny", reason: 'Закрывай по одному тикету, отдельной командой: `jira-done.sh KEY "comment"`. Без циклов, переменных и других команд.' };
     return { action: "card", what: "Закрыть тикет", to: one[1]!, text: one[2]!.slice(1, -1) };
   }
-  if (/\bego-browser\b/.test(flat) && BROWSER_ACT.test(command)) return { action: "card", what: "Действие в браузере", to: "ego", text: command.slice(0, 700) };
+  if (/\bego-browser\b/.test(flat) && BROWSER_ACT.test(command)) return { action: "card", what: BROWSER, to: browserSites(command).join(", ") || "ego", text: command.slice(0, 700) };
   return ALLOW;
 }
 

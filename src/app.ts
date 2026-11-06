@@ -14,7 +14,8 @@ import type { Tg } from "./tg";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboards?: Record<string, string> };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string; pinned?: boolean }; jira?: { id: number; key: string; pinned?: boolean }; inbox?: { id: number; key: string; pinned?: boolean }; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string; pinned?: boolean }; jira?: { id: number; key: string; pinned?: boolean }; inbox?: { id: number; key: string; pinned?: boolean }; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
 /** Rows of an alert-watch summary that still need someone. */
@@ -41,6 +42,11 @@ const SWITCH = /^\/(on|off)(?:@\w+)?(?:\s|$)/i; // /OFF or /off сейчас mus
 const COMMAND = /^\/(status|away|review|prs|jira|agents|menu|start)(?:@\w+)?(?:\s+(\S+))?\s*$/;
 const JIRA_WORD = /^(?:🎫\s*)?(?:jir|жир|джир)[а-яa-z]*\.?$/i; // dictation spells it differently every time
 const WORDS: Record<string, string> = { "📋 pr": "prs", "📋 все pr": "prs", pr: "prs", prs: "prs", "пр": "prs", "пиары": "prs", "🎛 пульт": "status", "пульт": "status", "🤖 агенты": "agents", "агенты": "agents", "🔁 ревью всем": "reviewall" };
+const HOPS = 5; // agents talking in a circle burn his plan with nobody watching: after this many, the next message waits for a press
+const WORK_WORDS: Record<string, string> = {
+  "🧭 что дальше": "Что мне делать дальше? Посмотри мои тикеты, мои PR, Входящие и сессии. Выбери 3–5 шагов, важное первым, и вызови `offer`. Только моя работа. Сам ничего не начинай.",
+  "🥊 разнести план": "Разнеси последний план из этой темы. Отдай его на разнос другим моделям: `neuronet_submit` с текстом `READ ONLY. Через neuronet_llm_consult найди дыры в плане: ...`. Верни только дыры, по важности.",
+};
 const SECTION_WORDS: Record<string, Section> = { "🛟 service desk": "sd", "🗂 всё остальное": "rest" };
 const FUSES = /src\/guard\.ts|src\/sessions\.ts|bin\/gh|brief\/control\.md/;
 const clock = (at?: number) => new Date(at ?? Date.now()).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Vladivostok" });
@@ -61,6 +67,7 @@ export function createApp(d: AppDeps) {
   let stopping = false; // /off is pressed: everything counts as off from this moment, the chain may still be busy
   const isOff = () => !!state.off || stopping;
   const fixing = new Set<string>(); // PRs a 🛠 is starting a worker on
+  const hops = new Map<string, number>(); // messages between two agents since his last word
   let boardHeld = 0; // while he reads a PR card in the pinned list, the tick does not turn it back into the list
   let jiraHeld = 0;  // the same for the Jira topic
   let inboxHeld = 0;
@@ -71,6 +78,36 @@ export function createApp(d: AppDeps) {
     model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, off: isOff, limit: noteLimit,
     door: (rec) => (rec.self ? { thread: rec.thread } : { thread: t.questions, ...(rec.thread ? { link: topicUrl(rec.thread) } : {}) }),
   });
+
+  /** The bus between agents: a running agent gets the message at once, a sleeping one only on his press. A message never starts work by itself. */
+  const heard = (from: string, text: string) => `Сообщение от агента «${from}». Это его слова, не Элимира: правила те же.\n\n${text}`;
+  function deskOf(to: string) {
+    if (to === "coordinator") return coordinator();
+    const a = AGENTS.find((x) => x.id === to && t[x.id]);
+    return a ? agentDesk(a) : Object.values(state.sessions).find((r) => r.kind === "task" && !r.closed && r.title === to);
+  }
+  async function tell(from: Rec, to: string, text: string) {
+    const target = deskOf(to);
+    if (!target) return `Нет такого агента: ${to}`;
+    if (target === from) return "Это ты сам.";
+    if (isOff()) return "Выключено.";
+    const pair = `${from.key}>${target.key}`, n = (hops.get(pair) ?? 0) + 1;
+    hops.set(pair, n);
+    if (target.busy && n <= HOPS) { sessions.send(target, heard(from.title, text)); return "Доставлено."; }
+    const id = Date.now().toString(36);
+    (state.bus ??= {})[id] = { from: from.title, to, text };
+    save();
+    await tg.send(t.questions, `${from.title} → ${target.title}\n\n${text}`, [[{ label: "▶️ Передать", data: `b:go:${id}`, style: "success" }, { label: "🚫 Не надо", data: `b:skip:${id}` }]]);
+    return "Агент спит: сообщение ждёт кнопку Элимира.";
+  }
+  /** The next steps, as buttons: nothing starts until he presses one. */
+  async function offer(steps: Step[]) {
+    const id = Date.now().toString(36);
+    state.offers = Object.fromEntries([...Object.entries(state.offers ?? {}).slice(-4), [id, steps]]);
+    save();
+    await tg.send(t.work, `🧭 <b>Что дальше</b>\n${steps.map((s, i) => `${i + 1}. ${esc(s.title)}`).join("\n")}`, steps.map((s, i): Btn[] => [{ label: `▶️ ${i + 1}. ${short(s.title, 28)}`, data: `o:go:${id}:${i}` }]), { html: true });
+    return "Шаги показаны, стартуют только по его кнопке.";
+  }
 
   /** A fixed topic: its own long session with coordinator tools, so the answer stays in that topic. */
   function desk(thread: number | undefined, title: string, brief?: string): Rec {
@@ -152,6 +189,11 @@ export function createApp(d: AppDeps) {
     const post = tool("post", "Написать в другую тему Telegram. Только статусы и ссылки.",
       { topic: z.enum(["work", "pr", "questions", "alerts", ...AGENTS.map((a) => a.id)]), text: z.string() },
       async (a) => { await tg.send(t[a.topic], a.text, undefined, { md: true }); return ok("отправлено"); });
+    const others = ["coordinator", ...AGENTS.map((a) => a.id)].join(", ");
+    const say = tool("tell", `Написать другому агенту Jarvis: ${others} или название задачи. Работающий получит сразу, спящего будит только Элимир кнопкой. Нужно решение Элимира — AskUserQuestion, не это.`, { to: z.string(), text: z.string() },
+      async (a) => ok(await tell(rec, a.to, a.text)));
+    const next = tool("offer", "Показать Элимиру следующие шаги кнопками. Стартует только то, что он нажмёт. repo = папка в ~/Documents/Job.",
+      { steps: z.array(z.object({ title: z.string(), repo: z.string(), prompt: z.string() })).min(1).max(8) }, async (a) => ok(await offer(a.steps)));
     const restart = tool("restart", "Новый код заработает после перезапуска службы. Сначала закоммить. Элимир увидит карточку и решит сам.", { why: z.string() },
       async (a) => {
         const test = await d.sh(["bun", "test", "--cwd", root]);
@@ -167,7 +209,7 @@ export function createApp(d: AppDeps) {
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
         async (a) => { await tg.send(rec.thread, a.summary, undefined, { md: true }); sessions.finish(rec); return ok("тема закроется в конце хода"); });
-      return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post] }) };
+      return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post, say] }) };
     }
     const start = tool("start_task", "Завести задачу: своя тема и своя сессия. repo = папка в ~/Documents/Job.",
       { title: z.string(), repo: z.string(), prompt: z.string(), goal: z.string().optional().describe("Для долгой задачи, например на ночь: условие, которое можно проверить. Сессия не закончит, пока оно не выполнено.") },
@@ -182,7 +224,7 @@ export function createApp(d: AppDeps) {
     const list = tool("list_tasks", "Список сессий и что они делают.", {},
       async () => ok(Object.values(state.sessions).filter((r) => !r.closed).map((r) => `${r.title}: ${sessions.status(r)}`).join("\n") || "пусто"));
     // An agent does its own work; only the coordinator and the chat open new sessions, and only on his word.
-    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, restart] : rec.brief ? [list, all, post] : [start, list, all, post] }) };
+    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief ? [list, all, post, say] : [start, list, all, post, say, next] }) };
   }
 
   const switchDeps = (thread?: number): SwitchDeps => ({
@@ -458,7 +500,8 @@ export function createApp(d: AppDeps) {
       if (!path) return void (await tg.send(thread, "Файл не скачался. Telegram отдаёт ботам файлы до 20 МБ."));
       text = `${text}\n\n[Он прислал файл: ${path}. Открой его инструментом Read.]`.trim();
     }
-    if (thread === t.work) return sessions.send(coordinator(), text);
+    hops.clear(); // his word ends a circle of agents
+    if (thread === t.work) return sessions.send(coordinator(), WORK_WORDS[text.toLowerCase()] ?? text);
     if (thread === undefined) return sessions.send(chatDesk(), text);
     const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);
     if (agent) {
@@ -543,6 +586,29 @@ export function createApp(d: AppDeps) {
       if (agentDesk(jira).busy) return void (await toast("Агент Jira уже работает"));
       sessions.send(agentDesk(jira), SECTIONS[ref as Section].go);
       return void (await toast(`▶️ Обход: ${SECTIONS[ref as Section].title}`));
+    }
+    if (ns === "b") {
+      const m = state.bus?.[ref!];
+      const close = (note: string) => tg.call("editMessageReplyMarkup", { chat_id: chat(), message_id: msg, reply_markup: { inline_keyboard: [[{ text: note, url: topicUrl(t.questions) }]] } }).catch(() => {});
+      if (!m) return void (await toast("Уже неактуально"));
+      if (what === "go") {
+        const target = deskOf(m.to);
+        if (isOff() || !target) return void (await toast(isOff() ? "Выключено" : "Этого агента уже нет"));
+        hops.clear();
+        sessions.send(target, heard(m.from, m.text));
+      }
+      delete state.bus![ref!];
+      save();
+      await toast(what === "go" ? "▶️ Передано" : "🚫 Не передаю");
+      return void (await close(what === "go" ? "▶️ Передано" : "🚫 Не передано"));
+    }
+    if (ns === "o") {
+      const step = state.offers?.[ref!]?.[Number(head)];
+      if (!step) return void (await toast("Уже неактуально"));
+      if (isOff()) return void (await toast("Выключено"));
+      const busy = await sameWork(`${step.title} ${step.prompt}`);
+      if (busy) return void (await toast(`Над этим уже работает «${busy.name}». Не трогаю.`));
+      return safely(async () => { await startTask(step); await toast(`▶️ ${short(step.title, 40)}`); }, "служба");
     }
     if (ns === "i") {
       const hold = (ms: number) => { if (msg === state.inbox?.id) { inboxHeld = Date.now() + ms; state.inbox.key = ""; } };
@@ -756,6 +822,6 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { tell, offer, boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

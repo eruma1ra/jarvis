@@ -1020,3 +1020,68 @@ test("a photo reaches the agent as a local file, a voice note does not", async (
   await h.app.onUpdate(h.tg.text("", { ...topic(topics.work), text: undefined, voice: { file_id: "v" } }));
   expect(h.tg.sent(topics.work).at(-1)).toContain("текст, фото и файлы");
 });
+
+test("the bus: a running agent hears at once, a sleeping one waits for his press, and a circle of agents stops", async () => {
+  let go = () => {};
+  const hold = new Promise<void>((r) => (go = r));
+  const said: string[] = [];
+  h = harness({ turn: async function* (t) { said.push(t); await hold; yield result("ok"); } });
+  await h.app.onUpdate(h.tg.text("работай", topic(topics.work)));
+  await Bun.sleep(10);
+  const worker: any = { key: "9", title: "Задача", kind: "task", busy: true };
+  expect(await h.app.tell(worker, "coordinator", "готово")).toBe("Доставлено.");
+  expect(await h.app.tell(worker, "tickets", "глянь XEN-1")).toContain("ждёт кнопку");
+  expect(h.q.started.length).toBe(1);
+  expect(h.tg.sent(topics.questions).at(-1)).toContain("Задача → Jira");
+  await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
+  await Bun.sleep(10);
+  expect(h.q.started.length).toBe(2); // his press wakes it
+  for (let i = 0; i < 5; i++) await h.app.tell(worker, "coordinator", `ещё ${i}`);
+  expect(await h.app.tell(worker, "coordinator", "и ещё")).toContain("ждёт кнопку");
+  expect(await h.app.tell(worker, "nobody", "x")).toContain("Нет такого");
+  go();
+  await h.settle();
+  expect(said[1]).toContain("Сообщение от агента «Задача»");
+});
+
+test("🧭 and 🥊 are buttons of Работа; steps start only on his press and never over a chat on the same work", async () => {
+  const said: string[] = [];
+  const peers = JSON.stringify([{ name: "Чат", status: "idle", sessionId: "chat" }]);
+  h = harness({ said: (id) => (id === "chat" ? "работаю над XEN-5" : ""), sh: async () => ({ code: 0, out: peers }), turn: async function* (t) { said.push(t); yield result("ok"); } });
+  await h.app.onUpdate(h.tg.text("🧭 Что дальше", topic(topics.work)));
+  await h.settle();
+  expect(said[0]).toContain("вызови `offer`");
+  await h.app.offer([{ title: "Починить IEO-1", repo: "neuronet", prompt: "почини" }, { title: "XEN-5", repo: "neuronet", prompt: "реши XEN-5" }]);
+  expect(h.tg.sent(topics.work).at(-1)).toContain("1. Починить IEO-1");
+  const b = h.tg.buttons();
+  expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(0);
+  await h.app.onUpdate(h.tg.press(b[1].callback_data));
+  expect(toastOf()).toContain("уже работает «Чат»");
+  await h.app.onUpdate(h.tg.press(b[0].callback_data));
+  await h.settle();
+  expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(1);
+});
+
+test("the browser: one yes per internal site for the task, every click on a site that speaks for him", async () => {
+  const seen: any[] = [];
+  h = harness({ turn: async function* (_t, o) {
+    const hook = o.hooks.PreToolUse[0].hooks[0];
+    const run = (command: string) => hook({ tool_name: "Bash", tool_input: { command } });
+    seen.push(await run(`ego-browser nodejs <<< 'await page.goto("https://prototype.xsolla.dev/x"); await page.click("a")'`));
+    seen.push(await run(`ego-browser nodejs <<< 'await page.goto("https://prototype.xsolla.dev/y"); await page.click("b")'`));
+    seen.push(await run(`ego-browser nodejs <<< 'await page.goto("https://xsolla.slack.com/x"); await page.click("c")'`));
+    yield result("ok");
+  } });
+  await h.app.onUpdate(h.tg.text("открой", topic(topics.work)));
+  await h.settle();
+  expect(h.tg.sent(topics.questions).at(-1)).toContain("разрешит этот сайт");
+  await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
+  await h.settle();
+  expect(h.tg.sent(topics.questions).at(-1)).toContain("xsolla.slack.com");
+  expect(h.tg.sent(topics.questions).at(-1)).not.toContain("разрешит этот сайт");
+  await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
+  await h.settle();
+  expect(seen.length).toBe(3);
+  expect(h.tg.calls.filter((c) => c.method === "sendMessage" && c.p.message_thread_id === topics.questions).length).toBe(2);
+});
+

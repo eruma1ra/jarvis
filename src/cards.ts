@@ -27,16 +27,16 @@ export function cards(tg: Tg, chat: () => number) {
   async function ask(thread: number | undefined, questions: Question[], from = "", desktop = false) {
     const answers: Record<string, string> = {};
     for (const q of questions) {
-      const opts = q.options.map((o) => (o.description ? `• ${o.label}: ${o.description}` : `• ${o.label}`)).join("\n");
-      const hint = q.multiSelect ? "\nНесколько вариантов напиши текстом." : "\nИли ответь текстом.";
-      const a = await pick(thread, `${from}${q.question}\n${opts}${hint}`, q.options.map((o) => o.label), { question: true, desktop });
+      const opts = q.options.map((o) => (o.description ? `▫️ ${o.label}: ${o.description}` : "")).filter(Boolean).join("\n");
+      const hint = q.multiSelect ? "✍️ Несколько вариантов напиши текстом." : "✍️ Или напиши свой вариант.";
+      const a = await pick(thread, [`${from}❓ ${q.question}`, opts, hint].filter(Boolean).join("\n\n"), q.options.map((o) => o.label), { question: true, desktop });
       if (a === null) return null;
       answers[q.question] = a;
     }
     return answers;
   }
 
-  const approve = async (thread: number | undefined, text: string) => (await pick(thread, text, ["Разрешить", "Запретить"])) === "Разрешить";
+  const approve = async (thread: number | undefined, text: string) => (await pick(thread, `🛡 ${text}`, ["✅ Разрешить", "⛔ Запретить"])) === "✅ Разрешить";
 
   /** True when the press belonged to an open card. Stale cards get a note. */
   async function press(cb: { id: string; data?: string }) {

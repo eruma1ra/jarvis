@@ -64,19 +64,29 @@ function crons(cfg: Config) {
     const prompt = `Load neuronet_cron with ToolSearch. Call it with action=list, includeDisabled=true, filter {"nameContains":"alert-"}, fields ["name","enabled"]. ` +
       `For each of these jobs: ${list}: note whether it is enabled, then if that differs from ${on}, call action=update with jobId and patch {"enabled":${on}}. ` +
       `Touch no other job. Answer with JSON only: {"<jobId>":{"was":<enabled before>,"ok":<update worked or was not needed>,"note":"<short, only on failure>"}}.`;
+    const text = await cronSession(cfg, prompt, (a) => cronCallAllowed(a, ids));
+    const json = /\{[\s\S]*\}/.exec(text)?.[0];
+    if (!json) throw new Error(text.slice(0, 200) || "пустой ответ");
+    return JSON.parse(json);
+  };
+}
+
+const ALERT_WATCH = "ec9e782f-9afa-4efa-9931-e72288d99c70";
+const alerts = (cfg: Config) => () => cronSession(cfg,
+  `Load neuronet_cron with ToolSearch. Call it with action=runs, jobId=${ALERT_WATCH}, limit=1, full=true. Answer with the "summary" of that entry, word for word, nothing else.`,
+  (a) => a?.action === "runs" && (a.jobId ?? a.id) === ALERT_WATCH);
+
+async function cronSession(cfg: Config, prompt: string, allowed: (input: any) => boolean) {
     let text = "";
     for await (const m of query({ prompt, options: {
       model: "claude-haiku-5-5", cwd: HOME, env: { ...env(cfg), JARVIS_SESSION: "1" }, pathToClaudeCodeExecutable: claudeBinary(),
       settingSources: [], strictMcpConfig: true, mcpServers: { neuronet: { type: "http", url: NEURONET_MCP } },
       tools: ["ToolSearch"], allowedTools: ["ToolSearch", "mcp__neuronet__neuronet_cron"], permissionMode: "dontAsk",
-      hooks: { PreToolUse: [{ matcher: "mcp__neuronet__neuronet_cron", hooks: [async (i: any) => cronCallAllowed(i.tool_input, ids) ? {} : {
-        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Only list, or enabled on the named jobs." },
+      hooks: { PreToolUse: [{ matcher: "mcp__neuronet__neuronet_cron", hooks: [async (i: any) => allowed(i.tool_input) ? {} : {
+        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "This call is not allowed here." },
       }] }] },
     } }) as AsyncIterable<any>) if (m.type === "result") text = m.subtype === "success" ? m.result : `error: ${m.errors?.join("; ")}`;
-    const json = /\{[\s\S]*\}/.exec(text)?.[0];
-    if (!json) throw new Error(text.slice(0, 200) || "пустой ответ");
-    return JSON.parse(json);
-  };
+    return text;
 }
 
 function token() {
@@ -121,10 +131,12 @@ async function setup() {
   await tg.call("setMyCommands", {
     scope: { type: "chat", chat_id: group },
     commands: [
-      { command: "status", description: "Что сейчас работает" }, { command: "review", description: "Запустить ревью вручную: все PR или ссылка" }, { command: "off", description: "Выключить всё" },
+      { command: "prs", description: "Мои PR: статусы, ссылки, кнопки" }, { command: "status", description: "Пульт" },
+      { command: "review", description: "Ревью вручную: все PR или ссылка" }, { command: "menu", description: "Кнопки внизу" }, { command: "off", description: "Выключить всё" },
       { command: "on", description: "Включить всё" }, { command: "away", description: "Вопросы из Desktop сюда: вкл/выкл" },
     ],
   });
+  await tg.send(undefined, "Кнопки внизу: 📋 PR и 🎛 Пульт. Они работают в любой теме.", undefined, { keyboard: true });
   console.log("Готово:", JSON.stringify(topics));
 }
 
@@ -136,13 +148,14 @@ async function run() {
   const tg = telegram(token(), () => cfg.groupId!);
   const app = createApp({
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), log,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), log,
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
   serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} } }, localToken());
   await app.boot();
   log("jarvis запущен");
   setInterval(() => app.tickOnce().catch((e) => log("tick", String(e))), 120_000);
+  setInterval(() => app.alertsOnce().catch((e) => log("alerts", String(e))), 3_600_000);
   await app.poll();
 }
 

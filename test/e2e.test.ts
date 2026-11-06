@@ -43,13 +43,15 @@ test("a hand-made topic gets its own session and a second message reuses it", as
   expect(h.q.started.length).toBe(1);
 });
 
-test("feeds and General go to the coordinator with the topic name", async () => {
+test("every fixed topic answers in itself", async () => {
   h = harness();
   await h.app.onUpdate(h.tg.text("глянь", topic(topics.alerts)));
   await h.settle();
   await h.app.onUpdate(h.tg.text("привет"));
   await h.settle();
-  expect(h.tg.sent(topics.work)).toEqual(["эхо: [Из темы Алерты] глянь", "эхо: [Из темы General] привет"]);
+  expect(h.tg.sent(topics.alerts)).toEqual(["эхо: глянь"]);
+  expect(h.tg.sent(undefined)).toEqual(["эхо: привет"]);
+  expect(h.tg.sent(topics.work)).toEqual([]);
 });
 
 test("AskUserQuestion: card in the topic, press answers, the card shows the choice", async () => {
@@ -103,7 +105,7 @@ test("guard: denies, and a send in his name waits for the press", async () => {
   expect(h.tg.sent(topics.work).at(-1)).toContain("Куда: C1");
   expect(h.tg.sent(topics.work).at(-1)).toContain("текст");
   const b = h.tg.buttons();
-  expect(b.map((x) => x.text)).toEqual(["Разрешить", "Запретить"]);
+  expect(b.map((x) => x.text)).toEqual(["✅ Разрешить", "⛔ Запретить"]);
   await h.app.onUpdate(h.tg.press(b[1].callback_data));
   await h.settle();
   expect(seen[1].hookSpecificOutput.permissionDecision).toBe("deny");
@@ -188,23 +190,79 @@ test("start_task opens a topic and a session; repo outside Job is refused", asyn
   expect(h.app.startTask({ title: "x", repo: "../..", prompt: "y" })).rejects.toThrow();
 });
 
-test("/status is code only, /away toggles", async () => {
+test("/status is the panel with buttons, /away toggles, no model involved", async () => {
   h = harness();
   await h.app.onUpdate(h.tg.text("/status"));
   await h.app.onUpdate(h.tg.text("/away"));
   await h.settle();
-  expect(h.tg.sent(undefined)[0]).toContain("Включено");
+  expect(h.tg.sent(undefined)[0]).toContain("Всё работает");
   expect(h.tg.sent(undefined)[1]).toContain("Away включён");
+  const labels = h.tg.calls.find((c) => c.method === "sendMessage")!.p.reply_markup.inline_keyboard.flat().map((b: any) => b.text);
+  expect(labels).toContain("🔴 Выключить всё");
+  expect(labels).toContain("📋 Мои PR");
   expect(h.q.started.length).toBe(0);
 });
 
-test("PR button runs the review; ready opens the draft", async () => {
+test("the bottom buttons and plain words open the PR list and the panel in any topic", async () => {
+  const pr = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "findings", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
+  h = harness({ prs: [pr] });
+  await h.app.onUpdate(h.tg.text("📋 PR", topic(topics.work)));
+  await h.app.onUpdate(h.tg.text("пр", topic(topics.work)));
+  await h.app.onUpdate(h.tg.text("🎛 Пульт", topic(topics.work)));
+  await h.settle();
+  const sent = h.tg.sent(topics.work);
+  expect(sent[0]).toContain("Мои PR: 1");
+  expect(sent[0]).toContain("neuronet#1");
+  expect(sent[1]).toContain("Мои PR: 1");
+  expect(sent[2]).toContain("Пульт Jarvis");
+  expect(h.q.started.length).toBe(0);
+});
+
+test("list buttons: restart from the list, a stale queue press is refused, refresh rewrites in place", async () => {
+  const pr = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "findings", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
+  h = harness({ prs: [pr] });
+  await h.app.onUpdate(h.tg.press("u:review:xsolla/neuronet#1"));
+  await h.app.onUpdate(h.tg.press("u:queue:xsolla/neuronet#1"));
+  await h.app.onUpdate(h.tg.press("u:refresh"));
+  await h.settle();
+  expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/1"]}`]);
+  expect(h.shCalls).toEqual([]);
+  const toasts = h.tg.calls.filter((c) => c.method === "answerCallbackQuery").map((c) => c.p.text);
+  expect(toasts[0]).toContain("Ревью запущено");
+  expect(toasts[1]).toContain("Пока нельзя");
+  expect(h.tg.calls.filter((c) => c.method === "editMessageText").length).toBe(3);
+});
+
+test("a ready PR goes to the queue only on the press, and merges with the head pinned", async () => {
+  const q = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "clean", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
+  const m = { ...q, url: "https://github.com/xsolla/neuronet-automations/pull/2", repo: "xsolla/neuronet-automations", number: 2, title: "[no auto-merge] t" };
+  h = harness({ prs: [q, m], sh: async () => ({ code: 0, out: "PR_ID\n" }) });
+  await h.app.onUpdate(h.tg.press("pr:queue:xsolla/neuronet#1"));
+  await h.app.onUpdate(h.tg.press("pr:merge:xsolla/neuronet-automations#2"));
+  await h.settle();
+  const texts = h.tg.sent(topics.pr);
+  expect(texts[0]).toContain("В очереди");
+  expect(texts[1]).toContain("Влит");
+});
+
+test("alerts: only active rows, once per signature, nothing while off", async () => {
+  const summary = "ALERT-WATCH\nrows:\n- [active] ci|neuronet|main|x | ×3 | https://github.com/a/b/actions/runs/1 | pr: -\n- [watching] ci|y | ×1 | https://z | pr: -\n";
+  h = harness({ alerts: async () => summary } as any);
+  await h.app.alertsOnce();
+  await h.app.alertsOnce();
+  expect(h.tg.sent(topics.alerts).length).toBe(1);
+  expect(h.tg.sent(topics.alerts)[0]).toContain("ci|neuronet|main|x");
+  h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
+  h.state.alerts = {};
+  await h.app.alertsOnce();
+  expect(h.tg.sent(topics.alerts).length).toBe(1);
+});
+
+test("a card button runs the review", async () => {
   h = harness();
   await h.app.onUpdate(h.tg.press("pr:review:xsolla/neuronet#12"));
-  await h.app.onUpdate(h.tg.press("pr:ready:xsolla/neuronet#12"));
   await h.settle();
   expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/12"]}`]);
-  expect(h.shCalls).toEqual([["gh", "pr", "ready", "https://github.com/xsolla/neuronet/pull/12"]]);
 });
 
 test("telegram client: splits long text, waits out a 429, keeps the token out of errors", async () => {
@@ -277,7 +335,7 @@ test("/review: all PRs, one PR, a bad reference, and nothing while off", async (
   await h.app.onUpdate(h.tg.text("/review абв"));
   await h.settle();
   expect(h.pc.hits).toEqual(["/reviews/run {}", `/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/12"]}`, `/reviews/one {"urls":["https://github.com/xsolla/mini-apps/pull/7"]}`]);
-  expect(h.tg.sent(undefined)[3]).toContain("Не понял PR");
+  expect(h.tg.sent(undefined).at(-1)).toContain("Не понял PR");
   h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
   await h.app.onUpdate(h.tg.text("/review"));
   await h.settle();

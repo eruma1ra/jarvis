@@ -67,7 +67,7 @@ export function fakeQuery(turn: (text: string, options: any) => AsyncGenerator<a
 
 export const result = (text: string) => ({ type: "result", subtype: "success", result: text });
 
-export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; state?: any } = {}) {
+export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; state?: any; alerts?: AppDeps["alerts"] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "jarvis-"));
   mkdirSync(join(dir, "Job/neuronet"), { recursive: true });
   mkdirSync(join(dir, "brief"));
@@ -85,7 +85,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
     jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {},
     sh: o.sh ?? (async (c) => { shCalls.push(c); return { code: 0, out: c.includes("agents") ? "[]" : "" }; }),
     crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
-    away: { get: () => away, set: (v) => { away = v; } },
+    away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}),
   });
   const settle = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(5); await app.idle(); };
   return { app, tg: tgFake, pc, q, state, cronCalls, shCalls, settle, stop() { tgFake.stop(); pc.stop(); } };

@@ -50,3 +50,7 @@ export function guard(tool: string, input: any): Verdict {
   }
   return ALLOW;
 }
+
+/** The cron fleet belongs to everyone: this session may flip `enabled` on our own jobs and nothing else. */
+export const cronCallAllowed = (a: any, ids: string[]) =>
+  a?.action === "list" || (a?.action === "update" && ids.includes(a.jobId ?? a.id) && Object.keys(a.patch ?? {}).join() === "enabled");

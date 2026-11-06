@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { guard } from "../src/guard";
+import { cronCallAllowed, guard } from "../src/guard";
 
 const b = (command: string) => guard("Bash", { command }).action;
 
@@ -47,4 +47,14 @@ test("mcp table", () => {
   expect(guard("mcp__neuronet__neuronet_slack", { action: "history" }).action).toBe("allow");
   expect(guard("SendMessage", { to: "x" }).action).toBe("allow");
   expect(guard("Read", {}).action).toBe("allow");
+});
+
+test("cron session touches only the named jobs and only enabled", () => {
+  const ids = ["a", "b"];
+  expect(cronCallAllowed({ action: "list" }, ids)).toBe(true);
+  expect(cronCallAllowed({ action: "update", jobId: "a", patch: { enabled: false } }, ids)).toBe(true);
+  expect(cronCallAllowed({ action: "update", jobId: "c", patch: { enabled: false } }, ids)).toBe(false);
+  expect(cronCallAllowed({ action: "update", jobId: "a", patch: { enabled: false, name: "x" } }, ids)).toBe(false);
+  expect(cronCallAllowed({ action: "remove", jobId: "a" }, ids)).toBe(false);
+  expect(cronCallAllowed({ action: "run", jobId: "a" }, ids)).toBe(false);
 });

@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createApp, newState, type Config, type State, type Topics } from "./app";
+import { cronCallAllowed } from "./guard";
 import { serve } from "./http";
 import type { CronResult } from "./switch";
 import { telegram } from "./tg";
@@ -68,6 +69,9 @@ function crons(cfg: Config) {
       model: "claude-haiku-5-5", cwd: HOME, env: { ...env(cfg), JARVIS_SESSION: "1" }, pathToClaudeCodeExecutable: claudeBinary(),
       settingSources: [], strictMcpConfig: true, mcpServers: { neuronet: { type: "http", url: NEURONET_MCP } },
       tools: ["ToolSearch"], allowedTools: ["ToolSearch", "mcp__neuronet__neuronet_cron"], permissionMode: "dontAsk",
+      hooks: { PreToolUse: [{ matcher: "mcp__neuronet__neuronet_cron", hooks: [async (i: any) => cronCallAllowed(i.tool_input, ids) ? {} : {
+        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Only list, or enabled on the named jobs." },
+      }] }] },
     } }) as AsyncIterable<any>) if (m.type === "result") text = m.subtype === "success" ? m.result : `error: ${m.errors?.join("; ")}`;
     const json = /\{[\s\S]*\}/.exec(text)?.[0];
     if (!json) throw new Error(text.slice(0, 200) || "пустой ответ");

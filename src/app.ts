@@ -9,7 +9,7 @@ import { sessions as makeSessions, type Rec, type SessionDeps } from "./sessions
 import { off, on, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
 
-export type Topics = { work: number; pr: number; questions: number; alerts: number; factory?: number };
+export type Topics = { work: number; pr: number; questions: number; alerts: number; factory?: number; infra?: number };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string };
 export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string }; alerts: Record<string, number> };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
@@ -23,7 +23,7 @@ export type AppDeps = {
   query: SessionDeps["query"]; env: () => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
   paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
-  alerts?: () => Promise<string>;
+  alerts?: () => Promise<string>; papercuts?: () => boolean;
   log: (...a: unknown[]) => void;
 };
 
@@ -58,9 +58,24 @@ export function createApp(d: AppDeps) {
   }
   const coordinator = () => desk(t.work, "Работа");
 
+  /** Every Claude session on this Mac: Desktop chats, background ones. */
+  async function peers() {
+    const r = await d.sh(["claude", "agents", "--json"]);
+    try { return (JSON.parse(r.out) as { name?: string; status?: string; cwd?: string; kind?: string }[]).filter((x) => x.name); } catch { return []; }
+  }
+
+  /** A session already busy on the same ticket or PR. Two agents on one thing is how work collides. */
+  async function sameWork(text: string) {
+    const keys = text.match(/\b[A-Z][A-Z0-9]+-\d+\b|#\d{2,}/g) ?? [];
+    if (!keys.length) return undefined;
+    return (await peers()).find((p) => p.status === "busy" && keys.some((k) => p.name!.includes(k)));
+  }
+
   async function startTask(a: { title: string; repo: string; prompt: string; pr?: string }) {
     const cwd = resolve(d.jobDir, a.repo);
     if (!cwd.startsWith(`${d.jobDir}/`) || !existsSync(cwd)) throw new Error(`Нет такой папки в ${d.jobDir}: ${a.repo}`);
+    const twin = Object.values(state.sessions).find((r) => !r.closed && (r.title === a.title || (a.pr && r.pr === a.pr)));
+    if (twin) { sessions.send(twin, a.prompt); return twin; }
     const topic = await tg.call("createForumTopic", { chat_id: chat(), name: a.title.slice(0, 128) });
     const thread: number = topic.message_thread_id;
     const rec: Rec = { key: String(thread), thread, title: a.title, cwd, kind: "task", busy: false, ...(a.pr ? { pr: a.pr } : {}) };
@@ -70,8 +85,8 @@ export function createApp(d: AppDeps) {
   }
 
   function tools(rec: Rec): Options["mcpServers"] {
-    const post = tool("post", "Написать в тему Telegram: work, pr, questions, alerts, factory. Только статусы и ссылки.",
-      { topic: z.enum(["work", "pr", "questions", "alerts", "factory"]), text: z.string() },
+    const post = tool("post", "Написать в тему Telegram: work, pr, questions, alerts, factory, infra. Только статусы и ссылки.",
+      { topic: z.enum(["work", "pr", "questions", "alerts", "factory", "infra"]), text: z.string() },
       async (a) => { await tg.send(t[a.topic], a.text); return ok("отправлено"); });
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
@@ -80,10 +95,17 @@ export function createApp(d: AppDeps) {
     }
     const start = tool("start_task", "Завести задачу: своя тема и своя сессия. repo = папка в ~/Documents/Job.",
       { title: z.string(), repo: z.string(), prompt: z.string() },
-      async (a) => { const r = await startTask(a); return ok(`Задача заведена, тема ${r.thread}`); });
+      async (a) => {
+        const busy = await sameWork(`${a.title} ${a.prompt}`);
+        if (busy) return ok(`Не завёл: над этим уже работает сессия «${busy.name}». Напиши ей через SendMessage или подожди.`);
+        const r = await startTask(a);
+        return ok(`Задача заведена, тема ${r.thread}`);
+      });
+    const all = tool("list_sessions", "Все сессии Claude на этом Mac: чаты Desktop, фоновые, рабочие. Смотри перед новой работой.", {},
+      async () => ok((await peers()).map((p) => `${p.name} | ${p.status} | ${p.cwd}`).join("\n") || "пусто"));
     const list = tool("list_tasks", "Список сессий и что они делают.", {},
       async () => ok(Object.values(state.sessions).filter((r) => !r.closed).map((r) => `${r.title}: ${sessions.status(r)}`).join("\n") || "пусто"));
-    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [start, list, post] }) };
+    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [start, list, all, post] }) };
   }
 
   const switchDeps = (thread?: number): SwitchDeps => ({
@@ -184,6 +206,7 @@ export function createApp(d: AppDeps) {
     if (cards.reply(thread, text)) return;
     if (thread === t.work) return sessions.send(coordinator(), text);
     if (t.factory && thread === t.factory) return sessions.send(desk(thread, "AI Factory", "factory.md"), text);
+    if (t.infra && thread === t.infra) return sessions.send(desk(thread, "Инфра", "infra.md"), text);
     const fixed = thread === undefined ? "General" : thread === t.pr ? "PR" : thread === t.questions ? "Вопросы" : thread === t.alerts ? "Алерты" : null;
     if (fixed) return sessions.send(desk(thread, fixed), text);
     const rec = (state.sessions[String(thread)] ??= {
@@ -253,6 +276,12 @@ export function createApp(d: AppDeps) {
     save();
   }
 
+  /** Daily: the local infra agent reads what tripped agents and fixes the cause. */
+  function papercutsOnce() {
+    if (state.off || !t.infra || !d.papercuts?.()) return;
+    sessions.send(desk(t.infra, "Инфра", "infra.md"), "Разбери ~/.claude/papercuts.md.");
+  }
+
   /** Hourly: what alert-watch still holds open goes to topic Алерты, once per signature. */
   async function alertsOnce() {
     if (state.off || !d.alerts) return;
@@ -297,6 +326,6 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { boot, poll, onUpdate, tickOnce, alertsOnce, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

@@ -29,7 +29,7 @@ export function sessions(d: SessionDeps) {
       cwd: rec.cwd, env: { ...d.env(), JARVIS_SESSION: "1" }, model: d.model, abortController: l.ac,
       ...(d.claudePath ? { pathToClaudeCodeExecutable: d.claudePath } : {}),
       settingSources: ["user", "project", "local"],
-      permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true,
+      permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true, settings: { effortLevel: "high" },
       ...(rec.sessionId ? { resume: rec.sessionId } : {}),
       systemPrompt: { type: "preset", preset: "claude_code", append: brief(rec) },
       mcpServers: d.tools(rec),

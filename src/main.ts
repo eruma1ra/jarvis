@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Entry: `bun src/main.ts` runs the service, `bun src/main.ts setup` binds the group and creates the topics.
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -21,6 +21,7 @@ const CRONS: Record<string, string> = {
   "ec9e782f-9afa-4efa-9931-e72288d99c70": "alert-watch-hourly",
   "c2f97f29-c67b-4d5a-bf4b-69b43f1466ca": "alert-status-daily-report",
 };
+const PAPERCUTS = join(homedir(), ".claude/papercuts.md");
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 const read = <T>(file: string, fallback: T): T => { try { return JSON.parse(readFileSync(join(DIR, file), "utf8")); } catch { return fallback; } };
 const write = (file: string, v: unknown) => {
@@ -122,7 +123,7 @@ async function setup() {
   }
   const chat = await tg.call("getChat", { chat_id: group });
   if (!chat.is_forum) throw new Error("В группе выключены темы. Включи их в настройках группы и повтори.");
-  const names: [keyof Topics, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"], ["factory", "AI Factory"]];
+  const names: [keyof Topics, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"], ["factory", "AI Factory"], ["infra", "Инфра"]];
   const topics = (cfg.topics ?? {}) as Topics;
   for (const [k, name] of names)
     if (!topics[k]) topics[k] = (await tg.call("createForumTopic", { chat_id: group, name })).message_thread_id;
@@ -149,6 +150,7 @@ async function run() {
   const app = createApp({
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
     briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), log,
+    papercuts: () => existsSync(PAPERCUTS) && statSync(PAPERCUTS).size > 0,
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
   serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} } }, localToken());
@@ -158,6 +160,7 @@ async function run() {
   const alertsTick = () => app.alertsOnce().catch((e) => log("alerts", String(e)));
   setTimeout(alertsTick, 60_000);
   setInterval(alertsTick, 3_600_000);
+  setInterval(() => app.papercutsOnce(), 86_400_000);
   await app.poll();
 }
 

@@ -361,3 +361,25 @@ test("a session that cannot start reports once and does not retry forever", asyn
   expect(h.tg.sent(88).length).toBe(1);
   expect(h.tg.sent(88)[0]).toContain("Сессия упала");
 });
+
+test("no second agent on the same work: a busy peer on the ticket is found, a twin task gets the message", async () => {
+  const peers = JSON.stringify([{ name: "XEN-1834 review", status: "busy", cwd: "/x" }, { name: "IEO-1 старое", status: "idle", cwd: "/y" }]);
+  h = harness({ sh: async () => ({ code: 0, out: peers }) });
+  expect((await h.app.sameWork("почини XEN-1834"))?.name).toBe("XEN-1834 review");
+  expect(await h.app.sameWork("почини IEO-1")).toBeUndefined();
+  expect(await h.app.sameWork("без ключа")).toBeUndefined();
+  const a = await h.app.startTask({ title: "XEN-2 fix", repo: "neuronet", prompt: "раз" });
+  await h.settle();
+  const b = await h.app.startTask({ title: "XEN-2 fix", repo: "neuronet", prompt: "два" });
+  await h.settle();
+  expect(b).toBe(a);
+  expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(1);
+});
+
+test("every session runs at high effort", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.text("привет", topic(topics.work)));
+  await h.settle();
+  expect(h.q.started[0].settings.effortLevel).toBe("high");
+  expect(h.q.started[0].model).toBe("claude-opus-5-5");
+});

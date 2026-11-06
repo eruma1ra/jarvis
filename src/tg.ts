@@ -1,6 +1,6 @@
 // Telegram Bot API over fetch. Errors never carry the token.
 export type Button = { label: string; data?: string; url?: string; style?: string };
-export const KEYBOARD = { keyboard: [[{ text: "📋 PR" }, { text: "🤖 Агенты" }, { text: "🎛 Пульт" }]], is_persistent: true, resize_keyboard: true };
+export const KEYBOARD = { keyboard: [[{ text: "📋 PR" }, { text: "🎫 Jira" }], [{ text: "🤖 Агенты" }, { text: "🎛 Пульт" }]], is_persistent: true, resize_keyboard: true };
 export type Tg = ReturnType<typeof telegram>;
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

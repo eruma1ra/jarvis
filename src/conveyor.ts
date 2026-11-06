@@ -44,7 +44,7 @@ export function gateOf(all: Check[], required: Check[]): { gate: Gate; red: stri
 const gate = (pr: Pr): Gate => pr.gate ?? (pr.ci === "SUCCESS" ? "pass" : pr.ci && RED.has(pr.ci) ? "fail" : "pending");
 
 export { esc };
-const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+export const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const name = (pr: Pr) => `${pr.repo.split("/")[1]}#${pr.number}`;
 const ref = (pr: Pr) => `${pr.repo}#${pr.number}`;
 export const link = (pr: Pr) => `<a href="${esc(pr.url)}">${esc(name(pr))}</a>`;

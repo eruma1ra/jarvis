@@ -22,6 +22,10 @@ tail -f logs/jarvis.log
 
 Рабочий Jarvis запускает `codex-work.sh <worktree> "<задача>"` фоном. Codex только правит файлы: песочница, без сети и MCP. Рабочий читает diff и коммитит сам. `/off` их останавливает. Логин только личный: проверка в `control/codex-login.sh` Paperclip.
 
+## Циклы
+
+Раз в 15 минут: новый тикет на Элимире даёт карточку в «Работа» с кнопкой «▶️ Взять», первый запуск только запоминает старые. Там же проверка `mcp.neuronet.xsolla.com/health`: одна строка в «Алерты», когда не отвечает две проверки подряд, и одна, когда вернулся.
+
 ## Память
 
 Свой Hindsight на этом Mac: `127.0.0.1:9077`, база `~/.pg0/instances/hindsight-embed-coding-agent`, запуск `~/Library/LaunchAgents/local.hindsight.plist`. Банк `work` на папки из `~/.hindsight/coding-agent.json`. Хуки ставит `@vectorize-io/hindsight-coding-agents`. Разбор идёт через Claude Haiku по личной подписке.

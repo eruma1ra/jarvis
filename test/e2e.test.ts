@@ -247,6 +247,39 @@ test("a ready PR goes to the queue only on the press, and merges with the head p
   expect(toasts[1]).toContain("Влит");
 });
 
+test("tickets: first run stays silent, a new one gets a card, its button goes to the coordinator", async () => {
+  let open = [{ key: "IEO-1", summary: "old" }];
+  h = harness({ tickets: async () => open });
+  await h.app.ticketsOnce();
+  expect(h.tg.sent(topics.work).length).toBe(0);
+  open = [...open, { key: "IEO-2", summary: "new <one>" }, { key: "bad key", summary: "x" }];
+  await h.app.ticketsOnce();
+  await h.app.ticketsOnce();
+  expect(h.tg.sent(topics.work).length).toBe(1);
+  expect(h.tg.sent(topics.work)[0]).toContain("IEO-2");
+  await h.app.onUpdate(h.tg.press("t:take:IEO-2"));
+  await h.settle();
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Возьми в работу тикет IEO-2");
+});
+
+test("gateway: one line down, one line back, silence when our own network is out", async () => {
+  let gateway = false, net = false;
+  h = harness({ ping: async (u) => (u.includes("neuronet") ? gateway : net) });
+  await h.app.gatewayOnce();
+  await h.app.gatewayOnce();
+  expect(h.tg.sent(topics.alerts).length).toBe(0);
+  net = true;
+  await h.app.gatewayOnce();
+  await h.app.gatewayOnce();
+  await h.app.gatewayOnce();
+  expect(h.tg.sent(topics.alerts)).toEqual(["🔴 Neuronet не отвечает."]);
+  gateway = true;
+  await h.app.gatewayOnce();
+  await h.app.gatewayOnce();
+  expect(h.tg.sent(topics.alerts).at(-1)).toBe("🟢 Neuronet снова отвечает.");
+  expect(h.tg.sent(topics.alerts).length).toBe(2);
+});
+
 test("alerts: only active rows, once per signature, nothing while off", async () => {
   const summary = "ALERT-WATCH\nrows:\n- [active] ci|neuronet|main|x | ×3 | https://github.com/a/b/actions/runs/1 | pr: -\n- [watching] ci|y | ×1 | https://z | pr: -\n";
   h = harness({ alerts: async () => summary } as any);

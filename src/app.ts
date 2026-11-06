@@ -251,7 +251,9 @@ export function createApp(d: AppDeps) {
   /** Hourly: what alert-watch still holds open goes to topic Алерты, once per signature. */
   async function alertsOnce() {
     if (state.off || !d.alerts) return;
-    for (const a of activeAlerts(await d.alerts())) {
+    const active = activeAlerts(await d.alerts());
+    log("alerts: active", active.length);
+    for (const a of active) {
       if (state.alerts[a.sig]) continue;
       state.alerts[a.sig] = Date.now();
       await tg.send(t.alerts, `🚨 <b>Нужен разбор</b>\n${esc(a.sig)} · ×${esc(a.count)}`, a.link.startsWith("http") ? [[{ label: "🌐 Открыть", url: a.link }]] : undefined, { html: true });

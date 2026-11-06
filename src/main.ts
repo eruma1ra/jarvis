@@ -155,7 +155,9 @@ async function run() {
   await app.boot();
   log("jarvis запущен");
   setInterval(() => app.tickOnce().catch((e) => log("tick", String(e))), 120_000);
-  setInterval(() => app.alertsOnce().catch((e) => log("alerts", String(e))), 3_600_000);
+  const alertsTick = () => app.alertsOnce().catch((e) => log("alerts", String(e)));
+  setTimeout(alertsTick, 60_000);
+  setInterval(alertsTick, 3_600_000);
   await app.poll();
 }
 

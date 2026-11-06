@@ -43,14 +43,11 @@ test("a hand-made topic gets its own session and a second message reuses it", as
   expect(h.q.started.length).toBe(1);
 });
 
-test("every fixed topic answers in itself", async () => {
+test("a fixed topic answers in itself", async () => {
   h = harness();
   await h.app.onUpdate(h.tg.text("глянь", topic(topics.alerts)));
   await h.settle();
-  await h.app.onUpdate(h.tg.text("привет"));
-  await h.settle();
   expect(h.tg.sent(topics.alerts)).toEqual(["эхо: глянь"]);
-  expect(h.tg.sent(undefined)).toEqual(["эхо: привет"]);
   expect(h.tg.sent(topics.work)).toEqual([]);
 });
 
@@ -359,6 +356,24 @@ test("papercuts: a daily card, the Инфра agent starts only on the press", a
   await h.settle();
   expect(h.q.started.length).toBe(0);
   expect(h.tg.sent(topics.infra).at(-1)).toContain("papercuts");
+});
+
+test("Основной is the base: its text goes to the one coordinator, no second session", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.text("почини"));
+  await h.settle();
+  expect(h.q.started.length).toBe(1);
+  expect(Object.keys(h.state.sessions)).toEqual([String(topics.work)]);
+  expect(h.tg.sent(topics.work).at(-1)).toContain("почини");
+  expect(h.tg.sent(undefined).at(-1)).toContain("Передал в тему Работа");
+});
+
+test("a ticket card: 🚫 only closes the card, nothing starts", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.press("t:skip:IEO-2"));
+  await h.settle();
+  expect(h.q.started.length).toBe(0);
+  expect(JSON.stringify(h.tg.calls.filter((c) => c.method === "editMessageReplyMarkup").at(-1).p)).toContain("Не берём");
 });
 
 test("tickets: first run stays silent, a new one gets a card, its button goes to the coordinator", async () => {

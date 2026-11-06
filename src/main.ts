@@ -145,6 +145,7 @@ async function setup() {
   }
   cfg.topics = topics;
   write("config.json", cfg);
+  await tg.call("editGeneralForumTopic", { chat_id: group, name: "Основной" }).catch((e) => console.log(`Основной: ${e}`));
   await tg.call("setMyCommands", {
     scope: { type: "chat", chat_id: group },
     commands: [

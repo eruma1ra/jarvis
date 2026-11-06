@@ -62,6 +62,7 @@ export function createApp(d: AppDeps) {
     return (state.sessions[key] ??= { key, ...(thread ? { thread } : {}), title, cwd: `${d.jobDir}/neuronet`, kind: "coordinator", ...(brief ? { brief } : {}), busy: false });
   }
   const coordinator = () => desk(t.work, "Работа");
+  const topicUrl = (thread: number) => `https://t.me/c/${String(chat()).replace(/^-100/, "")}/${thread}`;
   const agentDesk = (a: Agent) => desk(t[a.id], a.title, a.brief);
 
   /** Every Claude session on this Mac: Desktop chats, background ones. */
@@ -149,7 +150,7 @@ export function createApp(d: AppDeps) {
     const lines = list.map((a) => `${a.icon} <b>${esc(a.title)}</b>: ${rec(a) ? esc(sessions.status(rec(a)!)) : "спит"}`);
     const rows: Btn[][] = list.map((a) => [
       rec(a)?.busy ? { label: `⏹ ${a.title}`, data: `a:stop:${a.id}` } : { label: `▶️ ${a.title}`, data: `a:go:${a.id}` },
-      { label: "💬 Тема", url: `https://t.me/c/${String(chat()).replace(/^-100/, "")}/${t[a.id]}` },
+      { label: "💬 Тема", url: topicUrl(t[a.id]!) },
     ]);
     rows.push([{ label: "🚀 Запустить всех", data: "a:all" }, { label: "🔄 Обновить", data: "a:panel" }]);
     return { text: ["🤖 <b>Агенты</b>", "Сами не стартуют. Нажал — агент начал и отчитался в своей теме. Не вливают и не пишут от твоего имени.", "", ...lines].join("\n"), rows };
@@ -266,9 +267,13 @@ export function createApp(d: AppDeps) {
     if (state.off) return void (await tg.send(thread, "Выключено. /on включает."));
     if (cards.reply(thread, text)) return;
     if (thread === t.work) return sessions.send(coordinator(), text);
+    if (thread === undefined) { // Основной is the base: one coordinator, so no second session here
+      sessions.send(coordinator(), text);
+      return void (await tg.send(undefined, "Передал в тему Работа.", [[{ label: "💬 Работа", url: topicUrl(t.work) }]]));
+    }
     const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);
     if (agent) return sessions.send(agentDesk(agent), text);
-    const fixed = thread === undefined ? "General" : thread === t.pr ? "PR" : thread === t.questions ? "Вопросы" : thread === t.alerts ? "Алерты" : null;
+    const fixed = thread === t.pr ? "PR" : thread === t.questions ? "Вопросы" : thread === t.alerts ? "Алерты" : null;
     if (fixed) return sessions.send(desk(thread, fixed), text);
     const rec = (state.sessions[String(thread)] ??= {
       key: String(thread), thread, cwd: `${d.jobDir}/neuronet`, kind: "task", busy: false,
@@ -298,10 +303,11 @@ export function createApp(d: AppDeps) {
       return redraw();
     }
     if (ns === "t") {
-      if (state.off) return void (await toast("Выключено"));
-      sessions.send(coordinator(), `Возьми в работу тикет ${ref}: прочитай его, найди репозиторий и заведи задачу через start_task.`);
-      await toast("▶️ Взял");
-      return void (await tg.call("editMessageReplyMarkup", { chat_id: chat(), message_id: msg, reply_markup: { inline_keyboard: [[{ text: "▶️ Взято", url: `https://xsolla.atlassian.net/browse/${ref}` }]] } }).catch(() => {}));
+      if (what === "take" && state.off) return void (await toast("Выключено"));
+      if (what === "take") sessions.send(coordinator(), `Возьми в работу тикет ${ref}: прочитай его, найди репозиторий и заведи задачу через start_task.`);
+      const done = what === "take" ? "▶️ Взято" : "🚫 Не берём";
+      await toast(done);
+      return void (await tg.call("editMessageReplyMarkup", { chat_id: chat(), message_id: msg, reply_markup: { inline_keyboard: [[{ text: done, url: `https://xsolla.atlassian.net/browse/${ref}` }]] } }).catch(() => {}));
     }
     if (ns === "u") {
       const redraw = async () => { const b = await listBoard(); await tg.edit(msg, b.text, b.rows); };
@@ -391,7 +397,7 @@ export function createApp(d: AppDeps) {
     state.tickets = [...new Set([...(state.tickets ?? []), ...open.map((x) => x.key)])];
     save();
     for (const x of fresh)
-      await tg.send(t.work, `📌 <b>${esc(x.key)}</b> ${esc(x.summary)}`, [[{ label: "▶️ Взять", data: `t:take:${x.key}` }, { label: "🌐 Открыть", url: `https://xsolla.atlassian.net/browse/${x.key}` }]], { html: true });
+      await tg.send(t.work, `📌 <b>${esc(x.key)}</b> ${esc(x.summary)}`, [[{ label: "▶️ Взять", data: `t:take:${x.key}`, style: "success" }, { label: "🚫 Не брать", data: `t:skip:${x.key}` }], [{ label: "🌐 Открыть", url: `https://xsolla.atlassian.net/browse/${x.key}` }]], { html: true });
   }
 
   const isSwitch = (u: any) => allowed(cfg, u.message?.from, u.message?.chat) && /^\/(on|off)\b/.test(u.message?.text ?? "");

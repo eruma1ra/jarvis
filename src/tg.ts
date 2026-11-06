@@ -100,12 +100,16 @@ export function telegram(token: string, chat: () => number, base = "https://api.
     }
     return last as { message_id: number };
   }
-  /** Rewrite a message in place. False when it is gone; an unchanged text counts as done. */
+  /** Rewrite a message in place. False only when it is gone: a failed network is not a reason to post a second one. An unchanged text counts as done. */
   async function edit(id: number, text: string, rows: Button[][]) {
     try {
       await call("editMessageText", { chat_id: chat(), message_id: id, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: markup(rows) });
       return true;
-    } catch (e) { return /not modified/i.test(String(e)); }
+    } catch (e) {
+      if (/not modified/i.test(String(e))) return true;
+      if (/not found|can't be edited|MESSAGE_ID_INVALID/i.test(String(e))) return false;
+      throw e;
+    }
   }
   const typing = (thread?: number) => call("sendChatAction", { ...where(thread), action: "typing" });
   return { call, send, edit, typing };

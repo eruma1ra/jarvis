@@ -6,14 +6,14 @@ import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, type Agent } from "./agents";
 import { board, bucket, canBypass, canLand, enqueue, esc, facts, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, stuck, tick, type Btn, type Pr } from "./conveyor";
-import { SECTIONS, browse, jiraCard, jiraHome, jiraList, sectionOf, type Section, type Ticket } from "./jira";
+import { SECTIONS, browse, jiraCard, jiraCount, jiraHome, jiraSection, jiraStatuses, jiraTickets, loneTicket, sectionOf, sweepRows, type Section, type Ticket } from "./jira";
 import { sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
-export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string }; jira?: { id: number; key: string }; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; sweep?: string; whenReady?: Record<string, number> };
+export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboard?: string };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string; pinned?: boolean }; jira?: { id: number; key: string; pinned?: boolean }; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; jiraCopy?: number; sweep?: string; whenReady?: Record<string, number> };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
 /** Rows of an alert-watch summary that still need someone. */
@@ -35,8 +35,9 @@ const CODEX_MARK = "cache/jarvis-codex/out"; // the -o path in the command line 
 const SWEEP = [9, 18]; // Jira sweep hours, Vladivostok
 const MEMORY_HEALTH = "http://127.0.0.1:9077/health"; // local Hindsight, LaunchAgent local.hindsight
 const COMMAND = /^\/(on|off|status|away|review|prs|jira|agents|menu|start)(?:@\w+)?(?:\s+(\S+))?\s*$/;
-const WORDS: Record<string, string> = { "🎫 jira": "jira", jira: "jira", "жира": "jira", "📋 pr": "prs", pr: "prs", prs: "prs", "пр": "prs", "пиары": "prs", "🎛 пульт": "status", "пульт": "status", "🤖 агенты": "agents", "агенты": "agents" };
-const clock = () => new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Vladivostok" });
+const JIRA_WORD = /^(?:🎫\s*)?(?:jir|жир|джир)[а-яa-z]*\.?$/i; // dictation spells it differently every time
+const WORDS: Record<string, string> = { "📋 pr": "prs", pr: "prs", prs: "prs", "пр": "prs", "пиары": "prs", "🎛 пульт": "status", "пульт": "status", "🤖 агенты": "agents", "агенты": "agents" };
+const clock = (at?: number) => new Date(at ?? Date.now()).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Vladivostok" });
 const PR_REF = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\/pull\/|#)(\d+)/;
 const MEDIA = ["photo", "voice", "video", "video_note", "audio", "document", "sticker"];
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
@@ -72,23 +73,40 @@ export function createApp(d: AppDeps) {
   /** Service Desk goes to the Jira agent, any other ticket gets its own topic through the coordinator. */
   const ticketDesk = (key: string) => { const j = jiraAgent(); return j && sectionOf(key) === "sd" ? agentDesk(j) : coordinator(); };
 
-  /** Every Claude session on this Mac: Desktop chats, background ones. */
+  /** Every Claude session on this Mac: Desktop chats, background ones. Null when the list cannot be read. */
   async function peers() {
     const r = await d.sh(["claude", "agents", "--json"]);
-    try { return (JSON.parse(r.out) as { name?: string; status?: string; cwd?: string; kind?: string; sessionId?: string }[]).filter((x) => x.name); } catch { return []; }
+    try { return (JSON.parse(r.out) as { name?: string; status?: string; cwd?: string; kind?: string; sessionId?: string }[]).filter((x) => x.name); } catch { return null; }
   }
 
   const LIVE = new Set(["busy", "waiting"]);
-  /** A session on the same ticket or PR: by its name while it runs, or by what it wrote itself lately. His chats rarely carry the key in the name. */
+  const UNREAD = "чаты не прочитались"; // what cannot be read counts as held, never as free
+  const keysIn = (text: string) => text.match(/\b[A-Z][A-Z0-9]+-\d+\b|#\d{2,}/g) ?? [];
+  const named = (keys: string[]) => new RegExp(`(?:${keys.join("|")})(?!\\d)`);
+  /** A session on the same ticket or PR: by its name while it runs, or by what it touched lately. His chats rarely carry the key in the name. */
   async function sameWork(text: string, self?: string) {
-    const keys = text.match(/\b[A-Z][A-Z0-9]+-\d+\b|#\d{2,}/g) ?? [];
+    const keys = keysIn(text);
     if (!keys.length) return undefined;
-    const key = new RegExp(`(?:${keys.join("|")})(?!\\d)`);
-    return (await peers()).find((p) => (!self || p.sessionId !== self)
+    const key = named(keys), list = await peers();
+    if (!list) return { name: UNREAD };
+    return list.find((p) => (!self || p.sessionId !== self)
       && ((LIVE.has(p.status ?? "") && key.test(p.name!)) || (!!p.sessionId && key.test(d.said?.(p.sessionId) ?? ""))));
   }
   /** His fuse: a ticket he or another session is on is not changed from here. */
   async function lockedBy(rec: Rec, keys: string[]) { return (await sameWork(keys.join(" "), rec.sessionId))?.name; }
+
+  let held: { at: number; by: Map<string, string> } | undefined;
+  /** Who holds what, for the screens: one read of the chats, remembered a minute. A start reads them anew. */
+  async function holders(tickets: Ticket[]) {
+    if (held && Date.now() - held.at < 60_000) return held.by;
+    const by = new Map<string, string>();
+    for (const p of (await peers()) ?? []) {
+      const text = `${LIVE.has(p.status ?? "") ? p.name : ""} ${p.sessionId ? d.said?.(p.sessionId) ?? "" : ""}`;
+      for (const x of tickets) if (!by.has(x.key) && named([x.key]).test(text)) by.set(x.key, p.name!);
+    }
+    held = { at: Date.now(), by };
+    return by;
+  }
 
   async function startTask(a: { title: string; repo: string; prompt: string; pr?: string }) {
     if (state.off) throw new Error("Выключено");
@@ -145,7 +163,7 @@ export function createApp(d: AppDeps) {
       const n = (b: string) => prs.filter((p) => bucket(p) === b).length;
       out.push(`📋 PR: 🟢 ${n("ready")} · 🔵 ${n("work")} · 🔴 ${n("stuck")} · 🟡 ${n("queue")}`, `🏭 Paperclip: ${conveyorOn ? "работает" : "на паузе"}`);
       const list = state.ticketList ?? [];
-      out.push(`🎫 Jira: 🛟 ${list.filter((x) => sectionOf(x.key) === "sd").length} · 📋 ${list.filter((x) => sectionOf(x.key) === "rest").length}`);
+      out.push(`🎫 Jira: ${jiraCount(list)}`);
     } catch (e) { out.push(`🏭 Paperclip не отвечает: ${esc(String(e).slice(0, 100))}`); }
     if ((await d.sh(["pgrep", "-f", CODEX_MARK])).code === 0) out.push("🤖 Рабочие Codex заняты");
     out.push((await d.sh(["curl", "-sf", "-m", "2", MEMORY_HEALTH])).code === 0 ? "🧠 Память: работает" : "🧠 Память не отвечает");
@@ -178,17 +196,29 @@ export function createApp(d: AppDeps) {
 
   /** A pinned list, rewritten in place: no notification, always current. */
   async function pinned(slot: "board" | "jira", thread: number | undefined, b: { text: string; rows: Btn[][]; key: string }) {
-    const s = state[slot];
-    if (s && s.key === b.key) return;
-    if (!s || !(await tg.edit(s.id, b.text, b.rows))) {
-      const m = await tg.send(thread, b.text, b.rows, { html: true });
-      state[slot] = { id: m.message_id, key: b.key };
-      await tg.call("pinChatMessage", { chat_id: chat(), message_id: m.message_id, disable_notification: true }).catch((e) => log("pin", String(e)));
-    } else s.key = b.key;
-    save();
+    let s = state[slot];
+    if (s?.key !== b.key) {
+      if (!s || !(await tg.edit(s.id, b.text, b.rows))) {
+        const m = await tg.send(thread, b.text, b.rows, { html: true });
+        s = state[slot] = { id: m.message_id, key: b.key };
+      } else s.key = b.key;
+      save();
+    }
+    if (s!.pinned) return; // tried until it works: the right can come later
+    await tg.call("pinChatMessage", { chat_id: chat(), message_id: s!.id, disable_notification: true }).then(() => { s!.pinned = true; save(); }, (e) => log("pin", String(e)));
   }
   async function liveBoard(prs: Pr[]) { if (Date.now() >= boardHeld) await pinned("board", t.pr, board(prs, clock(), waiting())); }
-  async function liveJira() { if (Date.now() >= jiraHeld) await pinned("jira", t.tickets ?? t.work, jiraHome(state.ticketList ?? [], clock())); }
+  const home = () => jiraHome(state.ticketList ?? [], clock(state.ticketsAt), !!state.ticketsFailed);
+  async function liveJira() { if (Date.now() >= jiraHeld) await pinned("jira", t.tickets ?? t.work, home()); }
+  /** In its own topic the panel comes down to his thumb. Anywhere else a copy comes, one at a time. */
+  async function openJira(thread?: number) {
+    const drop = (id?: number) => (id ? tg.call("deleteMessage", { chat_id: chat(), message_id: id }).catch(() => {}) : undefined);
+    if (thread === t.tickets) { await drop(state.jira?.id); delete state.jira; jiraHeld = 0; return liveJira(); }
+    await drop(state.jiraCopy);
+    const b = home();
+    state.jiraCopy = (await tg.send(thread, b.text, b.rows, { html: true })).message_id;
+    save();
+  }
 
   /** Into the queue or straight into the base, with the head pinned. Only ever behind his press. */
   async function land(pr: Pr) {
@@ -278,7 +308,7 @@ export function createApp(d: AppDeps) {
     if (cmd === "on") return void run(() => on(switchDeps(thread)));
     if (cmd === "status") { const p = await panel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "prs") { const b = await listBoard(); return void (await tg.send(thread, b.text, b.rows, { html: true })); }
-    if (cmd === "jira") { const b = jiraHome(state.ticketList ?? [], clock()); return void (await tg.send(thread, b.text, b.rows, { html: true })); }
+    if (cmd === "jira") return openJira(thread);
     if (cmd === "agents") { const p = agentsPanel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "menu" || cmd === "start") return menu(thread);
     if (cmd === "review") return review(thread, arg);
@@ -345,20 +375,33 @@ export function createApp(d: AppDeps) {
     }
     if (ns === "j") {
       const list = () => state.ticketList ?? [];
+      const today = new Date().toISOString().slice(0, 10);
       const hold = (ms: number) => { if (msg === state.jira?.id) { jiraHeld = Date.now() + ms; state.jira.key = ""; } };
       const show = (c: { text: string; rows: Btn[][] }) => { hold(600_000); return tg.edit(msg, c.text, c.rows); };
-      const home = () => { hold(0); const b = jiraHome(list(), clock()); return tg.edit(msg, b.text, b.rows); };
-      if (what === "home") { await toast(); return void (await home()); }
-      if (what === "list") { await toast(); return void (await show(jiraList(ref as Section, list()))); }
-      if (what === "refresh") return safely(async () => { await ticketsOnce(); await home(); await toast("Обновлено"); }, "Jira");
-      if (what === "open") {
-        const x = list().find((y) => y.key === ref);
-        if (!x) { await toast("Тикет уже закрыт"); return void (await home()); }
-        const busy = await sameWork(x.key, ticketDesk(x.key).sessionId);
+      const first = async () => { hold(0); const b = home(); await tg.edit(msg, b.text, b.rows); };
+      const card = async (x: Ticket) => show(jiraCard(x, list(), { locked: (await holders(list())).get(x.key), today }));
+      const tickets = async (s: Section, id: string) => show(jiraTickets(s, id, list(), await holders(list())));
+      if (what === "home") { await toast(); return first(); }
+      if (what === "refresh") { await toast("🔄 Читаю Jira, до 30 секунд"); return ticketsOnce().catch((e) => log("tickets", String(e))).then(first); }
+      if (what === "sec") {
+        const s = ref as Section, go = jiraSection(s, list());
+        if (!go) return void (await toast("Тикетов нет"));
         await toast();
-        return void (await show(jiraCard(x, busy?.name, clock())));
+        return void (await ("card" in go ? card(go.card) : "status" in go ? tickets(s, go.status) : show(jiraStatuses(s, list()))));
       }
-      if (what === "go") { await toast(await takeTicket(ref!)); return void (await show(jiraList(sectionOf(ref!), list()))); }
+      if (what === "st") {
+        const s = ref as Section, one = loneTicket(s, head!, list());
+        await toast();
+        return void (await (one ? card(one) : tickets(s, head!)));
+      }
+      if (what === "open" || what === "go") {
+        const x = list().find((y) => y.key === ref);
+        if (!x) { await toast("Тикет уже закрыт"); return first(); }
+        if (what === "open") { await toast(); return void (await card(x)); }
+        const r = await takeTicket(x.key);
+        await toast(r);
+        return void (await (r === "▶️ Взято" ? show(jiraCard(x, list(), { taken: true, today })) : card(x)));
+      }
       const jira = jiraAgent();
       if (state.off || !jira) return void (await toast("Выключено"));
       if (agentDesk(jira).busy) return void (await toast("Агент Jira уже работает"));
@@ -406,7 +449,8 @@ export function createApp(d: AppDeps) {
     const where = m.is_topic_message ? m.message_thread_id : undefined;
     const cmd = COMMAND.exec(m.text ?? "");
     if (cmd) return onCommand(cmd[1]!, where, cmd[2]);
-    const word = WORDS[(m.text ?? "").trim().toLowerCase()];
+    const said = (m.text ?? "").trim();
+    const word = JIRA_WORD.test(said) ? "jira" : WORDS[said.toLowerCase()];
     if (word) return onCommand(word, where);
     return route(m);
   }
@@ -416,7 +460,7 @@ export function createApp(d: AppDeps) {
     if (state.off) return "Выключено";
     const who = ticketDesk(key);
     const busy = await sameWork(key, who.sessionId);
-    if (busy) return `Над ${key} уже работает «${busy.name}». Не трогаю.`;
+    if (busy) return busy.name === UNREAD ? "Не смог проверить чаты. Не трогаю. Попробуй ещё раз." : `Над ${key} уже работает «${busy.name}». Не трогаю.`;
     sessions.send(who, who === coordinator() ? `Возьми в работу тикет ${key}: прочитай его, найди репозиторий и заведи задачу через start_task.` : `Реши тикет ${key} скиллом ticket.`);
     return "▶️ Взято";
   }
@@ -468,25 +512,31 @@ export function createApp(d: AppDeps) {
     if (h < SWEEP[0]! || state.sweep === `${date} ${h >= SWEEP[1]! ? 2 : 1}`) return;
     state.sweep = `${date} ${h >= SWEEP[1]! ? 2 : 1}`;
     save();
-    await tg.send(t[jira.id], "🎫 Пора обойти тикеты: что можно закрыть, что добить.", [(["sd", "rest"] as Section[]).map((s) => ({ label: `▶️ ${SECTIONS[s].icon} ${SECTIONS[s].title}`, data: `j:sweep:${s}`, style: "success" as const }))]);
+    const rows = sweepRows(state.ticketList ?? []);
+    if (rows.length) await tg.send(t[jira.id], "🎫 Пора обойти тикеты: что можно закрыть, что добить.", rows);
   }
 
   /** Every 15 min: the list in the Jira topic, and a card with a start button for each new ticket. Nothing starts until he presses.
    *  The first run only remembers what is already there. */
   async function ticketsOnce() {
     if (state.off || !d.tickets) return;
-    const open = (await d.tickets()).filter((x) => /^[A-Z][A-Z0-9]+-\d+$/.test(x.key));
-    const fresh = state.tickets ? open.filter((x) => !state.tickets!.includes(x.key)) : [];
-    state.tickets = [...new Set([...(state.tickets ?? []), ...open.map((x) => x.key)])];
-    state.ticketList = open;
-    save();
-    for (const x of fresh) {
+    const read = await d.tickets().catch((e) => e as Error);
+    if (read instanceof Error) { state.ticketsFailed = true; save(); await liveJira(); throw read; }
+    const open = read.filter((x) => /^[A-Z][A-Z0-9]+-\d+$/.test(x.key));
+    Object.assign(state, { ticketList: open, ticketsAt: Date.now(), ticketsFailed: false });
+    const known = new Set(state.tickets ?? open.map((x) => x.key));
+    for (const x of open.filter((y) => !known.has(y.key))) {
       const s = sectionOf(x.key);
-      await tg.send(t.tickets ?? t.work, `${SECTIONS[s].icon} <b>${esc(x.key)}</b> ${esc(x.summary)}`, [
+      await tg.send(t.tickets ?? t.work, `🆕 ${SECTIONS[s].icon} <b>${esc(x.key)}</b>\n${esc(x.summary)}`, [
         [{ label: s === "sd" ? "▶️ Решить" : "▶️ Взять", data: `t:go:${x.key}`, style: "success" }, { label: "🚫 Не брать", data: `t:skip:${x.key}` }],
         [{ label: "🌐 Открыть", url: browse(x.key) }],
       ], { html: true });
+      known.add(x.key);
+      state.tickets = [...known]; // after the send: a failed one gets its card next time
+      save();
     }
+    state.tickets = open.map((x) => x.key); // a ticket that left and came back is new again
+    save();
     await liveJira();
   }
 

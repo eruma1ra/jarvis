@@ -387,7 +387,7 @@ test("a new ticket is a card and nothing more: the agent starts on his press, wi
   await h.settle();
   expect(h.q.started.length).toBe(0);
   expect(cards()[0]).toContain("🛟 <b>XEN-2");
-  expect(cards()[1]).toContain("📋 <b>IEO-3");
+  expect(cards()[1]).toContain("🗂 <b>IEO-3");
   expect(h.tg.sent(topics.work).length).toBe(0); // one place for tickets: the Jira topic
   await h.app.onUpdate(h.tg.press("t:solve:XEN-2"));
   await h.settle();
@@ -419,13 +419,14 @@ test("a hook's ask becomes his card: allowed only on ✅, the command and reason
 });
 
 test("Jira sweep: a card once per half of the day, nothing runs until pressed, never while off or before 9", async () => {
-  h = harness();
+  h = harness({ state: { ticketList: [{ key: "XEN-1", summary: "a" }, { key: "IEO-1", summary: "b" }] } });
   const at = (s: string) => new Date(`${s}+10:00`);
   const cards = () => h.tg.sent(topics.tickets).filter((x) => x.includes("Пора обойти")).length;
   await h.app.sweepOnce(at("2026-11-06T08:50:00"));
   expect(cards()).toBe(0);
   await h.app.sweepOnce(at("2026-11-06T13:10:00"));
   expect(cards()).toBe(1);
+  expect(h.tg.buttons().map((b) => b.text)).toEqual(["▶️ 🛟 Service Desk", "▶️ 🗂 Всё остальное"]);
   await h.app.sweepOnce(at("2026-11-06T13:25:00"));
   expect(cards()).toBe(1);
   await h.app.sweepOnce(at("2026-11-06T18:05:00"));
@@ -716,32 +717,45 @@ test("a script's text counts, the service's own scripts do not", async () => {
   expect(seen[2]).toEqual({});
 });
 
-test("Jira topic: one pinned message, two sections, a card per ticket, every start is his press", async () => {
+test("Jira topic: two big buttons, then statuses, tickets and a card in one message; a step with one choice is skipped; every start is his press", async () => {
   const open = [
-    { key: "XEN-1", summary: "sd <b>", status: "In Progress", category: "indeterminate" },
-    { key: "IEO-2", summary: "backlog", status: "Backlog", category: "new" },
-    { key: "IEO-3", summary: "doing", status: "Code Review", category: "indeterminate" },
+    { key: "XEN-1", summary: "sd <b>", status: "In Progress", statusId: "3", category: "indeterminate" },
+    { key: "IEO-4", summary: "backlog b", status: "Backlog", statusId: "10", category: "new", due: "2026-01-01" },
+    { key: "IEO-2", summary: "backlog a", status: "Backlog", statusId: "10", category: "new", priority: "Major" },
+    { key: "IEO-3", summary: "doing", status: "Code Review", statusId: "12", category: "indeterminate" },
   ];
   const peers = JSON.stringify([{ name: "Чат", status: "idle", cwd: "/x", sessionId: "chat" }]);
   h = harness({ tickets: async () => open, sh: async () => ({ code: 0, out: peers }), said: (id) => (id === "chat" ? "работаю над IEO-3" : "") });
   await h.app.ticketsOnce();
   await h.app.ticketsOnce();
-  const pins = () => h.tg.calls.filter((c) => c.method === "pinChatMessage").length;
   const edits = () => h.tg.calls.filter((c) => c.method === "editMessageText");
   const shown = () => edits().at(-1).p.reply_markup.inline_keyboard.flat().map((b: any) => b.text);
-  expect(pins()).toBe(1);
-  expect(h.tg.sent(topics.tickets).at(-1)).toContain("🛟 Service Desk · 1");
-  expect(h.tg.buttons().map((b) => b.callback_data)).toEqual(["j:list:sd", "j:list:rest", "j:refresh"]);
+  const data = () => edits().at(-1).p.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data ?? "");
+  expect(h.tg.calls.filter((c) => c.method === "pinChatMessage").length).toBe(1);
+  expect(h.tg.sent(topics.tickets).at(-1)).toContain("Моя Jira: 4");
+  expect(h.tg.sent(topics.tickets).at(-1)).toContain("🔵 в работе 2 · 🟡 в очереди 2");
+  expect(h.tg.buttons().map((b) => b.text)).toEqual(["🛟 Service Desk · 1", "🗂 Всё остальное · 3", "🔄 Обновить"]);
 
-  await h.app.onUpdate(h.tg.press("j:list:rest"));
-  expect(shown()).toEqual(["🔵 IEO-3 doing", "⚪️ IEO-2 backlog", "▶️ Обойти: Задачи", "⬅️ Назад"]);
-  await h.app.onUpdate(h.tg.press("j:open:XEN-1"));
+  await h.app.onUpdate(h.tg.press("j:sec:rest"));
+  expect(shown()).toEqual(["🔵 Code Review · 1", "🟡 Backlog · 2", "▶️ Обойти", "⬅️ Назад"]);
+  await h.app.onUpdate(h.tg.press("j:st:rest:10"));
+  expect(edits().at(-1).p.text).toContain("<b>Backlog: 2</b>");
+  expect(shown()).toEqual(["🟡 IEO-2 backlog a", "🟡 IEO-4 backlog b", "⬅️ Назад"]); // the important one first
+  await h.app.onUpdate(h.tg.press("j:st:rest:12")); // one ticket in the status: its card, and a chat holds it
+  expect(edits().at(-1).p.text).toContain("Над ним работает «Чат»");
+  expect(shown()).toEqual(["🌐 Открыть", "⬅️ Назад"]);
+  expect(data()[1]).toBe("j:sec:rest");
+  await h.app.onUpdate(h.tg.press("j:sec:sd")); // one ticket in the section: straight to the card
   expect(edits().at(-1).p.text).toContain("sd &lt;b&gt;");
   expect(edits().at(-1).p.text).toContain("Статус: In Progress");
-  expect(shown()).toEqual(["▶️ Решить", "🌐 Открыть", "⬅️ Service Desk"]);
-  await h.app.onUpdate(h.tg.press("j:open:IEO-3")); // a chat holds it: no start button
-  expect(edits().at(-1).p.text).toContain("Над ним работает «Чат»");
-  expect(shown()).toEqual(["🌐 Открыть", "⬅️ Задачи"]);
+  expect(shown()).toEqual(["▶️ Решить", "🌐 Открыть", "⬅️ Назад"]);
+  expect(data()[2]).toBe("j:home");
+  await h.app.onUpdate(h.tg.press("j:open:IEO-4"));
+  expect(edits().at(-1).p.text).toContain("Срок: 1 января, прошёл");
+  expect(edits().at(-1).p.text).toContain("🔴");
+  expect(data()[2]).toBe("j:st:rest:10");
+  await h.app.onUpdate(h.tg.press("j:open:IEO-2"));
+  expect(edits().at(-1).p.text).toContain("Важность: Major");
   await h.app.onUpdate(h.tg.press("j:open:GONE-1"));
   expect(toastOf()).toContain("закрыт");
   await h.settle();
@@ -751,11 +765,64 @@ test("Jira topic: one pinned message, two sections, a card per ticket, every sta
   await h.settle();
   expect(h.q.started.length).toBe(1);
   expect(h.tg.sent(topics.tickets).at(-1)).toContain("Реши тикет XEN-1 скиллом ticket.");
+  expect(edits().at(-1).p.text).toContain("Взято. Отчёт придёт в тему Jira");
+  expect(shown()).toEqual(["🌐 Открыть", "⬅️ Назад"]);
   await h.app.onUpdate(h.tg.press("j:go:IEO-2"));
   await h.settle();
   expect(h.tg.sent(topics.work).at(-1)).toContain("Возьми в работу тикет IEO-2");
   await h.app.onUpdate(h.tg.press("j:go:IEO-3"));
   expect(toastOf()).toContain("Над IEO-3 уже работает");
+});
+
+test("a section with one status skips the statuses and carries the sweep; an empty one only says so", async () => {
+  const open = [{ key: "IEO-2", summary: "a", status: "Backlog", statusId: "10" }, { key: "IEO-3", summary: "b", status: "Backlog", statusId: "10" }];
+  h = harness({ tickets: async () => open });
+  await h.app.ticketsOnce();
+  await h.app.onUpdate(h.tg.press("j:sec:rest"));
+  const edit = () => h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p;
+  expect(edit().reply_markup.inline_keyboard.flat().map((b: any) => b.text)).toEqual(["🟡 IEO-2 a", "🟡 IEO-3 b", "▶️ Обойти", "⬅️ Назад"]);
+  await h.app.onUpdate(h.tg.press("j:sec:sd"));
+  expect(toastOf()).toContain("Тикетов нет");
+});
+
+test("the lock fails closed: when the chats cannot be read nothing starts", async () => {
+  h = harness({ state: { ticketList: [{ key: "XEN-1", summary: "a", status: "To Do", statusId: "1" }] }, sh: async () => ({ code: 1, out: "boom" }) });
+  await h.app.onUpdate(h.tg.press("j:go:XEN-1"));
+  await h.settle();
+  expect(toastOf()).toContain("Не смог проверить чаты");
+  expect(h.q.started.length).toBe(0);
+});
+
+test("the panel comes where he is: a word or the bottom button, one copy at a time, in its own topic it moves down and stays pinned", async () => {
+  h = harness({ state: { ticketList: [{ key: "XEN-1", summary: "a" }], jira: { id: 77, key: "x", pinned: true } } });
+  await h.app.onUpdate(h.tg.text("Джира.", topic(topics.work)));
+  await h.app.onUpdate(h.tg.text("🎫 Jira", topic(topics.work)));
+  await h.settle();
+  expect(h.q.started.length).toBe(0);
+  expect(h.tg.sent(topics.work).filter((x) => x.includes("Моя Jira")).length).toBe(2);
+  const deleted = () => h.tg.calls.filter((c) => c.method === "deleteMessage").map((c) => c.p.message_id);
+  expect(deleted().length).toBe(1);
+  await h.app.onUpdate(h.tg.text("/jira", topic(topics.tickets)));
+  expect(deleted().at(-1)).toBe(77);
+  expect(h.tg.sent(topics.tickets).at(-1)).toContain("Моя Jira");
+  expect(h.state.jira!.id).not.toBe(77);
+  expect(h.tg.calls.filter((c) => c.method === "pinChatMessage").at(-1).p.message_id).toBe(h.state.jira!.id);
+});
+
+test("a failed read keeps the list and says so; a ticket that left and came back is new again; a failed send is retried", async () => {
+  let open: any = [{ key: "IEO-1", summary: "a" }, { key: "IEO-2", summary: "b" }];
+  h = harness({ tickets: async () => { if (open instanceof Error) throw open; return open; } });
+  await h.app.ticketsOnce();
+  open = new Error("down");
+  await expect(h.app.ticketsOnce()).rejects.toThrow("down");
+  expect(h.state.ticketList!.length).toBe(2);
+  expect(h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p.text).toContain("Jira не ответила");
+  open = [{ key: "IEO-1", summary: "a" }];
+  await h.app.ticketsOnce();
+  open = [{ key: "IEO-1", summary: "a" }, { key: "IEO-2", summary: "b" }];
+  await h.app.ticketsOnce();
+  expect(h.tg.sent(topics.tickets).filter((x) => x.startsWith("🆕")).length).toBe(1);
+  expect(h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p.text).not.toContain("Jira не ответила");
 });
 
 test("Jira sweep buttons: each section has its own, one at a time, nothing while off", async () => {
@@ -780,12 +847,13 @@ test("the pinned Jira list holds still while he reads a section, and Обнов�
   h = harness({ tickets: async () => open });
   await h.app.ticketsOnce();
   h.state.jira!.id = 1; // fake presses carry message 1
-  await h.app.onUpdate(h.tg.press("j:list:rest"));
+  await h.app.onUpdate(h.tg.press("j:sec:rest"));
   const n = h.tg.calls.filter((c) => c.method === "editMessageText").length;
   open = [...open, { key: "IEO-3", summary: "b" }];
   await h.app.ticketsOnce();
   expect(h.tg.calls.filter((c) => c.method === "editMessageText").length).toBe(n);
   await h.app.onUpdate(h.tg.press("j:home"));
   await h.app.onUpdate(h.tg.press("j:refresh"));
-  expect(h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p.text).toContain("📋 Задачи · 2");
+  expect(toastOf()).toContain("Читаю Jira");
+  expect(JSON.stringify(h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p.reply_markup)).toContain("🗂 Всё остальное · 2");
 });

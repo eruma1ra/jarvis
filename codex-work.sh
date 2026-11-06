@@ -1,5 +1,5 @@
 #!/bin/bash
-# codex-work.sh <worktree> <task>
+# codex-work.sh <worktree> <task> [image...]
 # One Codex worker (gpt-6.1-sol high, Elimir's personal ChatGPT login) does one task in a worktree and prints its report.
 # It only edits files: workspace-write sandbox, no network, no MCP, a home of its own with the global prompt and the skills.
 # So it cannot commit, push or send anything. The Claude session that started it reads the diff and commits.
@@ -19,8 +19,9 @@ Answer in short plain Russian: what you changed, what you checked, what is left.
 
 Task:
 $TASK"
+IMAGES=(); for f in "${@:3}"; do IMAGES+=(-i "$f"); done  # -i eats what follows, so it goes before the other flags
 code=0
-env ${UNSET[@]+"${UNSET[@]}"} HOME="$ISO/home" CODEX_HOME="$ISO/codex" codex exec \
+env ${UNSET[@]+"${UNSET[@]}"} HOME="$ISO/home" CODEX_HOME="$ISO/codex" codex exec ${IMAGES[@]+"${IMAGES[@]}"} \
   --ephemeral --ignore-user-config --ignore-rules --disable memories --disable apps \
   -m gpt-6.1-sol -c model_reasoning_effort=high --skip-git-repo-check -s workspace-write -C "$W" \
   -o "$OUT" "$PROMPT" < /dev/null > "$OUT.log" 2>&1 || code=$?

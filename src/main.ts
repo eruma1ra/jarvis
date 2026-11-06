@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Entry: `bun src/main.ts` runs the service, `setup` binds the group and creates the topics, `photo <file.jpg>` sets the bot's photo.
+// Entry: `bun src/main.ts` runs the service, `setup` binds the group and creates the topics, `photo <file.jpg> [group]` sets the bot's or the group's photo.
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -154,14 +154,15 @@ async function setup() {
   console.log("Готово:", JSON.stringify(topics));
 }
 
-/** Telegram takes a bot's photo only as a fresh JPG upload, so this is the one multipart call here. */
-async function photo(file: string) {
+/** Telegram takes these photos only as a fresh upload, so this is the one multipart call here. */
+async function photo(file: string, group: boolean) {
   const form = new FormData();
-  form.set("photo", JSON.stringify({ type: "static", photo: "attach://file" }));
-  form.set("file", Bun.file(file));
-  const r = (await (await fetch(`https://api.telegram.org/bot${token()}/setMyProfilePhoto`, { method: "POST", body: form })).json()) as any;
-  if (!r.ok) throw new Error(`setMyProfilePhoto: ${r.description}`);
-  console.log("Фото бота обновлено.");
+  if (group) { form.set("chat_id", String(read<Config>("config.json", {}).groupId)); form.set("photo", Bun.file(file)); }
+  else { form.set("photo", JSON.stringify({ type: "static", photo: "attach://file" })); form.set("file", Bun.file(file)); }
+  const method = group ? "setChatPhoto" : "setMyProfilePhoto";
+  const r = (await (await fetch(`https://api.telegram.org/bot${token()}/${method}`, { method: "POST", body: form })).json()) as any;
+  if (!r.ok) throw new Error(`${method}: ${r.description}`);
+  console.log(group ? "Фото группы обновлено." : "Фото бота обновлено.");
 }
 
 async function run() {
@@ -193,5 +194,5 @@ async function run() {
 if (import.meta.main) {
   mkdirSync(DIR, { recursive: true, mode: 0o700 });
   chmodSync(DIR, 0o700);
-  (process.argv[2] === "setup" ? setup() : process.argv[2] === "photo" ? photo(process.argv[3]!) : run()).catch((e) => { console.error(String(e)); process.exit(1); });
+  (process.argv[2] === "setup" ? setup() : process.argv[2] === "photo" ? photo(process.argv[3]!, process.argv[4] === "group") : run()).catch((e) => { console.error(String(e)); process.exit(1); });
 }

@@ -1,7 +1,7 @@
 // Buttons that wait for a press. No timeouts: a card waits until pressed or cancelled.
-import type { Button, Tg } from "./tg";
+import { md, type Button, type Tg } from "./tg";
 
-type Card = { id: string; thread?: number; question: boolean; msg: number; text: string; labels: string[]; done: (v: string | null) => void; desktop: boolean };
+type Card = { id: string; thread?: number; question: boolean; msg: number; text: string; labels: string[]; done: (v: string | null) => void; desktop: boolean; md: boolean };
 export type Question = { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] };
 
 export function cards(tg: Tg, chat: () => number) {
@@ -12,15 +12,16 @@ export function cards(tg: Tg, chat: () => number) {
   async function close(c: Card, value: string | null, note: string) {
     open.delete(c.id);
     c.done(value);
-    await tg.call("editMessageText", { chat_id: chat(), message_id: c.msg, text: `${c.text}\n\n→ ${note}`.slice(0, 4096) }).catch(() => {});
+    const text = `${c.text}\n\n→ ${note}`.slice(0, 4096);
+    await tg.call("editMessageText", { chat_id: chat(), message_id: c.msg, ...(c.md ? { text: md(text), parse_mode: "HTML" } : { text }) }).catch(() => {});
   }
 
   async function pick(thread: number | undefined, text: string, labels: string[], o: { question?: boolean; desktop?: boolean } = {}) {
     const id = `${seed}${(++n).toString(36)}`;
     const rows: Button[][] = labels.map((label, i) => [{ label: label.slice(0, 60), data: `c:${id}:${i}` }]);
-    const m = await tg.send(thread, text, rows);
+    const m = await tg.send(thread, text, rows, { md: !!o.question });
     return new Promise<string | null>((done) =>
-      open.set(id, { id, thread, question: !!o.question, msg: m.message_id, text: text.slice(-3500), labels, done, desktop: !!o.desktop }));
+      open.set(id, { id, thread, question: !!o.question, msg: m.message_id, text: text.slice(-3500), labels, done, desktop: !!o.desktop, md: !!o.question }));
   }
 
   /** Every question in turn. null means the wait was cancelled. */

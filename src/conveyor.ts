@@ -1,5 +1,7 @@
 // PR conveyor. decide() and board() are pure; tick() turns the answers into actions. Quiet by design:
 // reviews and fixes run in the background. The only message is "this PR is clean". Everything else lives in the list.
+import { esc } from "./tg";
+
 export type Pr = {
   url: string; repo: string; number: number; title: string; isDraft: boolean; isInMergeQueue: boolean;
   mergeable: string; ci: string | null; reviewDecision: string | null; baseRefName: string; head: string;
@@ -40,7 +42,7 @@ export function gateOf(all: Check[], required: Check[]): { gate: Gate; red: stri
 }
 const gate = (pr: Pr): Gate => pr.gate ?? (pr.ci === "SUCCESS" ? "pass" : pr.ci && RED.has(pr.ci) ? "fail" : "pending");
 
-export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export { esc };
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const name = (pr: Pr) => `${pr.repo.split("/")[1]}#${pr.number}`;
 const ref = (pr: Pr) => `${pr.repo}#${pr.number}`;

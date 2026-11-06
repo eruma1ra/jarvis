@@ -21,7 +21,7 @@ const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToo
 
 export function sessions(d: SessionDeps) {
   const live = new Map<string, Live>();
-  const say = (rec: Rec, text: string) => d.tg.send(rec.thread, text).catch((e) => d.log("send", rec.title, String(e)));
+  const say = (rec: Rec, text: string) => d.tg.send(rec.thread, text, undefined, { md: true }).catch((e) => d.log("send", rec.title, String(e)));
   const brief = (rec: Rec) => readFileSync(join(d.briefDir, rec.brief ?? (rec.kind === "coordinator" ? "coordinator.md" : "worker.md")), "utf8");
 
   function options(rec: Rec, l: Live): Options {

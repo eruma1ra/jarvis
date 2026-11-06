@@ -3,6 +3,47 @@ export type Button = { label: string; data?: string; url?: string };
 export const KEYBOARD = { keyboard: [[{ text: "📋 PR" }, { text: "🎛 Пульт" }]], is_persistent: true, resize_keyboard: true };
 export type Tg = ReturnType<typeof telegram>;
 
+export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function inline(s: string) {
+  const code: string[] = [];
+  return esc(s.replace(/`([^`\n]+)`/g, (_, c) => `\0${code.push(c) - 1}\0`)) // code goes aside first: nothing inside it may format
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/\*\*([^\n]+?)\*\*/g, "<b>$1</b>")
+    .replace(/\0(\d+)\0/g, (_, i) => `<code>${esc(code[+i]!)}</code>`);
+}
+
+/** Model answers are Markdown. Telegram HTML has no headings, lists or tables, so those become plain lines that read well on a phone. */
+export function md(text: string) {
+  const lines = text.split("\n"), out: string[] = [];
+  const run = (from: number, keep: (l: string) => boolean) => { let i = from; while (i < lines.length && keep(lines[i]!)) i++; return lines.slice(from, i); };
+  const quote = (l: string) => /^\s*>/.test(l), row = (l: string) => /^\s*\|.*\|\s*$/.test(l), fence = (l: string) => /^\s*```/.test(l);
+  for (let i = 0; i < lines.length; ) {
+    const l = lines[i]!;
+    if (fence(l)) {
+      const body = run(i + 1, (x) => !fence(x));
+      out.push(`<pre>${esc(body.join("\n"))}</pre>`);
+      i += body.length + 2;
+    } else if (quote(l)) {
+      const q = run(i, quote);
+      out.push(`<blockquote>${q.map((x) => inline(x.replace(/^\s*>\s?/, ""))).join("\n")}</blockquote>`);
+      i += q.length;
+    } else if (row(l)) {
+      const t = run(i, row);
+      t.filter((x) => !/^[\s|:-]+$/.test(x)).forEach((x, n) => {
+        const line = x.trim().slice(1, -1).split("|").map((c) => inline(c.trim())).join(" · ");
+        out.push(n ? line : `<b>${line}</b>`);
+      });
+      i += t.length;
+    } else {
+      const h = /^#{1,6}\s+(.+)$/.exec(l);
+      out.push(h ? `<b>${inline(h[1]!)}</b>` : inline(l.replace(/^(\s*)[-*]\s+/, "$1• ")));
+      i++;
+    }
+  }
+  return out.join("\n");
+}
+
 export function chunks(text: string, max = 4000): string[] {
   const out: string[] = [];
   let rest = text;
@@ -42,14 +83,21 @@ export function telegram(token: string, chat: () => number, base = "https://api.
     }
   }
   const where = (thread?: number) => ({ chat_id: chat(), ...(thread ? { message_thread_id: thread } : {}) });
-  async function send(thread: number | undefined, text: string, rows?: Button[][], o: { html?: boolean; keyboard?: boolean } = {}) {
+  /** `md`: model text, cut first and formatted per part. An answer Telegram cannot parse still goes out, as plain text. */
+  async function send(thread: number | undefined, text: string, rows?: Button[][], o: { html?: boolean; md?: boolean; keyboard?: boolean } = {}) {
     const parts = o.html ? [text] : chunks(text || "(пусто)"); // HTML is built short enough: a cut would break a tag
     let last: any;
-    for (const [i, part] of parts.entries())
-      last = await call("sendMessage", {
-        ...where(thread), text: part, link_preview_options: { is_disabled: true }, ...(o.html ? { parse_mode: "HTML" } : {}),
+    for (const [i, part] of parts.entries()) {
+      const p = {
+        ...where(thread), link_preview_options: { is_disabled: true },
         ...(rows && i === parts.length - 1 ? { reply_markup: markup(rows) } : o.keyboard ? { reply_markup: KEYBOARD } : {}),
+      };
+      if (o.md) last = await call("sendMessage", { ...p, text: md(part), parse_mode: "HTML" }).catch((e) => {
+        if (!/parse/i.test(String(e))) throw e;
+        return call("sendMessage", { ...p, text: part });
       });
+      else last = await call("sendMessage", { ...p, text: part, ...(o.html ? { parse_mode: "HTML" } : {}) });
+    }
     return last as { message_id: number };
   }
   /** Rewrite a message in place. False when it is gone; an unchanged text counts as done. */

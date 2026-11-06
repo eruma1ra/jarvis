@@ -89,10 +89,10 @@ export function createApp(d: AppDeps) {
   function tools(rec: Rec): Options["mcpServers"] {
     const post = tool("post", "Написать в тему Telegram: work, pr, questions, alerts, factory, infra. Только статусы и ссылки.",
       { topic: z.enum(["work", "pr", "questions", "alerts", "factory", "infra"]), text: z.string() },
-      async (a) => { await tg.send(t[a.topic], a.text); return ok("отправлено"); });
+      async (a) => { await tg.send(t[a.topic], a.text, undefined, { md: true }); return ok("отправлено"); });
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
-        async (a) => { await tg.send(rec.thread, a.summary); sessions.finish(rec); return ok("тема закроется в конце хода"); });
+        async (a) => { await tg.send(rec.thread, a.summary, undefined, { md: true }); sessions.finish(rec); return ok("тема закроется в конце хода"); });
       return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post] }) };
     }
     const start = tool("start_task", "Завести задачу: своя тема и своя сессия. repo = папка в ~/Documents/Job.",

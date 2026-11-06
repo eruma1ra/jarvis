@@ -1,0 +1,29 @@
+# Jarvis
+
+Пульт в Telegram: группа «Jarvis Agents», бот `@elimir_jarvis_bot`. Дизайн: `docs/design.md`.
+
+## Запуск
+
+```sh
+bun src/main.ts setup          # один раз: группа, темы, меню. Служба должна быть остановлена
+cp local.jarvis.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.jarvis.plist
+launchctl kickstart -k gui/$(id -u)/local.jarvis   # перезапуск
+tail -f logs/jarvis.log
+```
+
+Файлы в `~/.config/jarvis`: `token`, `config.json`, `local-token`, `state.json`, `away`.
+
+## Команды в группе
+
+`/status`, `/off`, `/on`, `/away`. В темах просто пиши. Новая тема = новая сессия.
+
+## Проверки
+
+`bun test`. Настоящий SDK тесты не зовут, в реальные службы не ходят.
+
+## Куда писать из скриптов
+
+```sh
+curl -H "x-jarvis-token: $(cat ~/.config/jarvis/local-token)" -d '{"topic":"alerts","text":"..."}' http://127.0.0.1:3212/post
+```

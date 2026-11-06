@@ -1,0 +1,149 @@
+#!/usr/bin/env bun
+// Entry: `bun src/main.ts` runs the service, `bun src/main.ts setup` binds the group and creates the topics.
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import { createApp, newState, type Config, type State, type Topics } from "./app";
+import { serve } from "./http";
+import type { CronResult } from "./switch";
+import { telegram } from "./tg";
+
+const HOME = homedir();
+const DIR = process.env.JARVIS_DIR ?? join(HOME, ".config/jarvis");
+const ROOT = dirname(import.meta.dir);
+const PATH = `${HOME}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
+const PAPERCLIP = "http://127.0.0.1:3211";
+const NEURONET_MCP = "https://mcp.neuronet.xsolla.com/mcp";
+const CRONS: Record<string, string> = {
+  "ec9e782f-9afa-4efa-9931-e72288d99c70": "alert-watch-hourly",
+  "c2f97f29-c67b-4d5a-bf4b-69b43f1466ca": "alert-status-daily-report",
+};
+const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
+const read = <T>(file: string, fallback: T): T => { try { return JSON.parse(readFileSync(join(DIR, file), "utf8")); } catch { return fallback; } };
+const write = (file: string, v: unknown) => {
+  const tmp = join(DIR, `${file}.tmp`);
+  writeFileSync(tmp, JSON.stringify(v, null, 1), { mode: 0o600 });
+  renameSync(tmp, join(DIR, file));
+};
+
+/** The newest Claude Code the Desktop app installed, else whatever is on PATH. */
+export function claudeBinary(): string {
+  const base = join(HOME, "Library/Application Support/Claude/claude-code");
+  const num = (v: string) => v.split(".").map(Number);
+  const versions = existsSync(base) ? readdirSync(base).filter((v) => /^\d+\.\d+\.\d+$/.test(v)) : [];
+  versions.sort((a, b) => { const [x, y] = [num(a), num(b)]; return x[0]! - y[0]! || x[1]! - y[1]! || x[2]! - y[2]!; }).reverse();
+  for (const v of versions)
+    for (const build of readdirSync(join(base, v))) {
+      const app = join(base, v, build, "claude.app/Contents/MacOS/claude");
+      if (existsSync(app)) return app;
+    }
+  return "claude";
+}
+
+/** Sessions must not inherit a parent Claude's identity or sockets. */
+function env(cfg: Config) {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|ANTHROPIC)/.test(k)) out[k] = v;
+  return { ...out, PATH, ...(cfg.claudeConfigDir ? { CLAUDE_CONFIG_DIR: cfg.claudeConfigDir } : {}) };
+}
+
+async function sh(cmd: string[]) {
+  const bin = cmd[0] === "claude" ? [claudeBinary(), ...cmd.slice(1)] : cmd;
+  const p = Bun.spawn(bin, { stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH } });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  return { code: await p.exited, out: out || err };
+}
+
+/** A one-shot cheap session with one tool. Gateway crons have no other door from this Mac. */
+function crons(cfg: Config) {
+  return async (on: boolean, ids = Object.keys(CRONS)): Promise<CronResult> => {
+    const list = ids.map((id) => `${id} (${CRONS[id]})`).join(", ");
+    const prompt = `Load neuronet_cron with ToolSearch. Call it with action=list, includeDisabled=true, filter {"nameContains":"alert-"}, fields ["name","enabled"]. ` +
+      `For each of these jobs: ${list}: note whether it is enabled, then if that differs from ${on}, call action=update with jobId and patch {"enabled":${on}}. ` +
+      `Touch no other job. Answer with JSON only: {"<jobId>":{"was":<enabled before>,"ok":<update worked or was not needed>,"note":"<short, only on failure>"}}.`;
+    let text = "";
+    for await (const m of query({ prompt, options: {
+      model: "claude-haiku-5-5", cwd: HOME, env: { ...env(cfg), JARVIS_SESSION: "1" }, pathToClaudeCodeExecutable: claudeBinary(),
+      settingSources: [], strictMcpConfig: true, mcpServers: { neuronet: { type: "http", url: NEURONET_MCP } },
+      tools: ["ToolSearch"], allowedTools: ["ToolSearch", "mcp__neuronet__neuronet_cron"], permissionMode: "dontAsk",
+    } }) as AsyncIterable<any>) if (m.type === "result") text = m.subtype === "success" ? m.result : `error: ${m.errors?.join("; ")}`;
+    const json = /\{[\s\S]*\}/.exec(text)?.[0];
+    if (!json) throw new Error(text.slice(0, 200) || "пустой ответ");
+    return JSON.parse(json);
+  };
+}
+
+function token() {
+  const f = join(DIR, "token");
+  if (!existsSync(f)) throw new Error(`Нет токена: ${f}`);
+  return readFileSync(f, "utf8").trim();
+}
+
+function localToken() {
+  const f = join(DIR, "local-token");
+  if (!existsSync(f)) writeFileSync(f, randomBytes(24).toString("hex"), { mode: 0o600 });
+  return readFileSync(f, "utf8").trim();
+}
+
+/** Run with the service stopped: Telegram allows one reader per token. */
+async function setup() {
+  const cfg = read<Config>("config.json", {});
+  let group = cfg.groupId ?? 0;
+  const tg = telegram(token(), () => group);
+  const me = await tg.call("getMe");
+  console.log(`Бот: @${me.username}, читает всю группу: ${me.can_read_all_group_messages}`);
+  if (!cfg.groupId || !cfg.ownerId) {
+    const ups = await tg.call<any[]>("getUpdates", { timeout: 0, allowed_updates: ["message", "my_chat_member"] });
+    const seen = ups.map((u) => u.message ?? u.my_chat_member).filter((m) => m?.chat?.type === "supergroup").at(-1);
+    if (!seen) throw new Error("В группе не видно сообщений. Добавь бота админом, включи темы, напиши что-нибудь и повтори.");
+    const admins = await tg.call<any[]>("getChatAdministrators", { chat_id: seen.chat.id });
+    const owner = admins.find((a) => a.status === "creator")?.user;
+    if (!owner) throw new Error("Не вижу владельца группы.");
+    group = cfg.groupId = seen.chat.id;
+    cfg.ownerId = owner.id;
+    console.log(`Группа: ${seen.chat.title} (${group}), владелец: ${owner.first_name} (${owner.id})`);
+    await tg.call("getUpdates", { offset: ups.at(-1).update_id + 1, timeout: 0 }); // setup messages are not tasks
+  }
+  const chat = await tg.call("getChat", { chat_id: group });
+  if (!chat.is_forum) throw new Error("В группе выключены темы. Включи их в настройках группы и повтори.");
+  const names: [keyof Topics, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"]];
+  const topics = (cfg.topics ?? {}) as Topics;
+  for (const [k, name] of names)
+    if (!topics[k]) topics[k] = (await tg.call("createForumTopic", { chat_id: group, name })).message_thread_id;
+  cfg.topics = topics;
+  write("config.json", cfg);
+  await tg.call("setMyCommands", {
+    scope: { type: "chat", chat_id: group },
+    commands: [
+      { command: "status", description: "Что сейчас работает" }, { command: "off", description: "Выключить всё" },
+      { command: "on", description: "Включить всё" }, { command: "away", description: "Вопросы из Desktop сюда: вкл/выкл" },
+    ],
+  });
+  console.log("Готово:", JSON.stringify(topics));
+}
+
+async function run() {
+  const cfg = read<Config>("config.json", {});
+  if (!cfg.ownerId || !cfg.groupId || !cfg.topics) throw new Error("Нет ownerId, groupId или тем: сначала `setup`. Без них служба не стартует.");
+  const state = { ...newState(), ...read<Partial<State>>("state.json", {}) };
+  const flag = join(DIR, "away");
+  const tg = telegram(token(), () => cfg.groupId!);
+  const app = createApp({
+    cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), log,
+    away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
+  });
+  serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} } }, localToken());
+  await app.boot();
+  log("jarvis запущен");
+  setInterval(() => app.tickOnce().catch((e) => log("tick", String(e))), 120_000);
+  await app.poll();
+}
+
+if (import.meta.main) {
+  mkdirSync(DIR, { recursive: true, mode: 0o700 });
+  chmodSync(DIR, 0o700);
+  (process.argv[2] === "setup" ? setup() : run()).catch((e) => { console.error(String(e)); process.exit(1); });
+}

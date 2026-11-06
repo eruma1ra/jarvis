@@ -1,0 +1,150 @@
+// One topic = one Agent SDK session. A session runs while it has work, leaves after idleMs, and resumes by id.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { Cards, Question } from "./cards";
+import { guard } from "./guard";
+import type { Tg } from "./tg";
+
+export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; sessionId?: string; busy: boolean; closed?: boolean; pr?: string };
+type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; tool?: string; since: number; idle?: Timer; typing?: Timer; bg: number };
+
+export type SessionDeps = {
+  tg: Tg; cards: Cards; chat: () => number; query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | AsyncIterable<SDKMessage>;
+  recs: () => Record<string, Rec>; save: () => void; env: () => Record<string, string>;
+  claudePath?: string; model: string; briefDir: string; idleMs: number; tools: (rec: Rec) => Options["mcpServers"]; log: (...a: unknown[]) => void;
+};
+
+const MONTH = 30 * 24 * 3600; // ponytail: hook timeout must be a number; a month stands for "until pressed"
+const user = (text: string): SDKUserMessage => ({ type: "user", parent_tool_use_id: null, message: { role: "user", content: text } });
+const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
+
+export function sessions(d: SessionDeps) {
+  const live = new Map<string, Live>();
+  const say = (rec: Rec, text: string) => d.tg.send(rec.thread, text).catch((e) => d.log("send", rec.title, String(e)));
+  const brief = (rec: Rec) => readFileSync(join(d.briefDir, rec.kind === "coordinator" ? "coordinator.md" : "worker.md"), "utf8");
+
+  function options(rec: Rec, l: Live): Options {
+    return {
+      cwd: rec.cwd, env: { ...d.env(), JARVIS_SESSION: "1" }, model: d.model, abortController: l.ac,
+      ...(d.claudePath ? { pathToClaudeCodeExecutable: d.claudePath } : {}),
+      settingSources: ["user", "project", "local"],
+      permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true,
+      ...(rec.sessionId ? { resume: rec.sessionId } : {}),
+      systemPrompt: { type: "preset", preset: "claude_code", append: brief(rec) },
+      mcpServers: d.tools(rec),
+      stderr: (s) => d.log(`[${rec.title}]`, s.slice(0, 300)),
+      // canUseTool fires for AskUserQuestion even under bypassPermissions (spike 1); without it the tool is absent.
+      canUseTool: async (name, input) => {
+        if (name !== "AskUserQuestion") return { behavior: "allow", updatedInput: input };
+        const answers = await d.cards.ask(rec.thread, input.questions as Question[]);
+        return answers ? { behavior: "allow", updatedInput: { ...input, answers } } : { behavior: "deny", message: "Вопрос отменён: работа остановлена.", interrupt: true };
+      },
+      hooks: { PreToolUse: [{ timeout: MONTH, onFailure: "block", hooks: [async (h) => {
+        const { tool_name, tool_input } = h as { tool_name: string; tool_input: unknown };
+        const v = guard(tool_name, tool_input);
+        if (v.action === "allow") return {};
+        if (v.action === "deny") return deny(v.reason);
+        const ok = await d.cards.approve(rec.thread, `${v.what}\nКуда: ${v.to}\n\n${v.text}`);
+        return ok ? {} : deny("Элимир запретил это действие.");
+      }] }] },
+    };
+  }
+
+  function typing(rec: Rec, l: Live, on: boolean) {
+    clearInterval(l.typing);
+    if (!on) return;
+    const beat = () => d.tg.typing(rec.thread).catch(() => {});
+    void beat();
+    l.typing = setInterval(beat, 4500);
+  }
+
+  function leave(l: Live) { l.ended = true; l.wake?.(); }
+
+  async function handle(rec: Rec, l: Live, m: any) {
+    if (m.type === "system" && m.subtype === "init") { rec.sessionId = m.session_id; d.save(); return; }
+    if (m.type === "system" && m.subtype === "background_tasks_changed") { l.bg = m.tasks.length; return; }
+    if (m.type === "assistant") {
+      const t = m.message.content.findLast?.((b: any) => b.type === "tool_use");
+      if (t) l.tool = t.name;
+      return;
+    }
+    if (m.type !== "result" || l.aborted) return;
+    const more = l.queue.length > 0;
+    rec.busy = more; d.save();
+    if (!more) typing(rec, l, false);
+    const text = m.subtype === "success" ? m.result : `Ошибка сессии: ${(m.errors ?? [m.subtype]).join("; ")}`;
+    if (text?.trim()) await say(rec, text);
+    if (rec.closed) await d.tg.call("closeForumTopic", { chat_id: d.chat(), message_thread_id: rec.thread }).catch((e) => d.log("close", String(e)));
+    clearTimeout(l.idle);
+    l.idle = setTimeout(() => { if (!rec.busy && !l.bg) leave(l); }, d.idleMs);
+  }
+
+  function start(rec: Rec) {
+    const l: Live = { queue: [], ended: false, aborted: false, ac: new AbortController(), since: Date.now(), bg: 0 };
+    live.set(rec.key, l);
+    async function* input() {
+      while (!l.ended) {
+        const t = l.queue.shift();
+        if (t !== undefined) yield user(t);
+        else await new Promise<void>((r) => (l.wake = r));
+      }
+    }
+    void (async () => {
+      try {
+        for await (const m of d.query({ prompt: input(), options: options(rec, l) }) as AsyncIterable<SDKMessage>) await handle(rec, l, m);
+      } catch (e) {
+        if (!l.aborted) { d.log("session", rec.title, String(e)); await say(rec, `Сессия упала: ${String(e).slice(0, 300)}`); rec.busy = false; d.save(); }
+      } finally {
+        typing(rec, l, false);
+        clearTimeout(l.idle);
+        if (live.get(rec.key) === l) live.delete(rec.key);
+        if (l.queue.length && !l.aborted) { const rest = l.queue.splice(0); rest.forEach((t) => send(rec, t)); }
+      }
+    })();
+    return l;
+  }
+
+  function send(rec: Rec, text: string) {
+    rec.busy = true; rec.closed = false; d.save();
+    const l = live.get(rec.key) ?? start(rec);
+    clearTimeout(l.idle);
+    l.since = Date.now();
+    l.queue.push(text);
+    l.wake?.();
+    typing(rec, l, true);
+  }
+
+  /** Stop every running session now. Returns the keys that were mid-work; their ids stay for resume. */
+  async function abortAll() {
+    const busy = Object.values(d.recs()).filter((r) => r.busy).map((r) => r.key);
+    for (const [key, l] of live) {
+      l.aborted = true; l.ended = true; l.queue = [];
+      typing(d.recs()[key]!, l, false);
+      clearTimeout(l.idle);
+      l.ac.abort();
+      l.wake?.();
+    }
+    live.clear();
+    await d.cards.cancel((c) => !c.desktop);
+    for (const k of busy) d.recs()[k]!.busy = false;
+    d.save();
+    return busy;
+  }
+
+  function finish(rec: Rec) {
+    rec.closed = true; rec.busy = false; d.save();
+    const l = live.get(rec.key);
+    if (l) leave(l);
+  }
+
+  const status = (rec: Rec) => {
+    const l = live.get(rec.key);
+    if (!rec.busy) return l ? "ждёт" : "спит";
+    const min = l ? Math.round((Date.now() - l.since) / 60000) : 0;
+    return `работает ${min} мин${l?.tool ? `, ${l.tool}` : ""}`;
+  };
+
+  return { send, abortAll, finish, status, running: () => live.size };
+}
+export type Sessions = ReturnType<typeof sessions>;

@@ -1,0 +1,91 @@
+// A fake Telegram, a fake Paperclip and a scripted query for end-to-end tests.
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp, newState, type AppDeps } from "../src/app";
+import { telegram } from "../src/tg";
+
+export const OWNER = 7, GROUP = -100, STRANGER = 9;
+export const topics = { work: 2, pr: 3, questions: 4, alerts: 5 };
+
+export function fakeTelegram() {
+  const calls: { method: string; p: any }[] = [];
+  let updates: any[] = [], msg = 100, topic = 50, fail429 = 0;
+  const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const method = new URL(req.url).pathname.split("/").pop()!;
+    const p = (await req.json()) as any;
+    if (method === "getUpdates") {
+      const out = updates.filter((u) => u.update_id >= (p.offset ?? 0));
+      updates = out;
+      return Response.json({ ok: true, result: out });
+    }
+    if (fail429 > 0) { fail429--; return Response.json({ ok: false, description: "Too Many Requests", parameters: { retry_after: 0 } }, { status: 429 }); }
+    calls.push({ method, p });
+    if (method === "createForumTopic") return Response.json({ ok: true, result: { message_thread_id: ++topic, name: p.name } });
+    return Response.json({ ok: true, result: { message_id: ++msg } });
+  } });
+  let id = 1;
+  const text = (t: string, o: any = {}) => ({ update_id: id++, message: { from: { id: OWNER }, chat: { id: GROUP }, text: t, ...o } });
+  return {
+    base: `http://127.0.0.1:${srv.port}`, calls, stop: () => srv.stop(true), text,
+    push: (...u: any[]) => updates.push(...u),
+    tooMany: (n: number) => { fail429 = n; },
+    press: (data: string, from = OWNER) => ({ update_id: id++, callback_query: { id: "cb", from: { id: from }, data, message: { message_id: 1, chat: { id: GROUP } } } }),
+    sent: (thread?: number) => calls.filter((c) => c.method === "sendMessage" && c.p.message_thread_id === thread).map((c) => c.p.text as string),
+    buttons: () => calls.filter((c) => c.p.reply_markup).at(-1)?.p.reply_markup.inline_keyboard.flat() as any[],
+  };
+}
+
+export function fakePaperclip(prs: any[] = []) {
+  const hits: string[] = [];
+  const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const u = new URL(req.url);
+    if (req.method === "GET") return Response.json({ prs, run: { on: false }, conveyorOn: true });
+    if (req.headers.get("X-AIF") !== "1") return new Response("forbidden", { status: 403 });
+    hits.push(`${u.pathname} ${await req.text()}`);
+    return Response.json({ ok: true });
+  } });
+  return { base: `http://127.0.0.1:${srv.port}`, hits, stop: () => srv.stop(true) };
+}
+
+/** Each user message runs the handler; what it yields goes to the session loop. */
+export function fakeQuery(turn: (text: string, options: any) => AsyncGenerator<any> | any[]) {
+  const started: any[] = [];
+  const query = ({ prompt, options }: any) => {
+    started.push(options);
+    return (async function* () {
+      yield { type: "system", subtype: "init", session_id: options.resume ?? `s${started.length}` };
+      for await (const m of prompt) {
+        if (options.abortController.signal.aborted) throw new Error("aborted");
+        const text = m.message.content;
+        for await (const out of turn(text, options) as any) yield out;
+      }
+    })();
+  };
+  return { query, started };
+}
+
+export const result = (text: string) => ({ type: "result", subtype: "success", result: text });
+
+export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; state?: any } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "jarvis-"));
+  mkdirSync(join(dir, "Job/neuronet"), { recursive: true });
+  mkdirSync(join(dir, "brief"));
+  writeFileSync(join(dir, "brief/coordinator.md"), "c");
+  writeFileSync(join(dir, "brief/worker.md"), "w");
+  const tgFake = fakeTelegram(), pc = fakePaperclip(o.prs);
+  const tg = telegram("TOKEN", () => GROUP, tgFake.base, () => Promise.resolve());
+  const q = fakeQuery(o.turn ?? (async function* (t) { yield result(`эхо: ${t}`); }));
+  const state = { ...newState(), ...o.state };
+  let away = false;
+  const cronCalls: any[] = [], shCalls: string[][] = [];
+  const app = createApp({
+    cfg: { ownerId: OWNER, groupId: GROUP, topics }, state, save() {}, tg, query: q.query as any, env: () => ({}), briefDir: join(dir, "brief"),
+    jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {},
+    sh: o.sh ?? (async (c) => { shCalls.push(c); return { code: 0, out: c.includes("agents") ? "[]" : "" }; }),
+    crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
+    away: { get: () => away, set: (v) => { away = v; } },
+  });
+  const settle = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(5); await app.idle(); };
+  return { app, tg: tgFake, pc, q, state, cronCalls, shCalls, settle, stop() { tgFake.stop(); pc.stop(); } };
+}

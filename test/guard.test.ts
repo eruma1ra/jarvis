@@ -1,0 +1,50 @@
+import { expect, test } from "bun:test";
+import { guard } from "../src/guard";
+
+const b = (command: string) => guard("Bash", { command }).action;
+
+test("bash table", () => {
+  const table: [string, string][] = [
+    ["ls -la", "allow"],
+    ["gh pr merge 12 --admin", "deny"],
+    ["cd x && gh pr merge --admin 12 --squash", "deny"],
+    ["gh pr merge 12 --auto", "card"],
+    ["gh pr view 12", "allow"],
+    ["gh api graphql -f query='mutation{enqueuePullRequest(input:{})}'", "card"],
+    ["git push origin main", "deny"],
+    ["git push origin HEAD:staging", "deny"],
+    ["git push -u origin develop", "deny"],
+    ["git -C /x push origin refs/heads/main", "deny"],
+    ["git push --force-with-lease origin +main", "deny"],
+    ["git push origin elimir/main-fix", "allow"],
+    ["git push -u origin feature/staging", "allow"],
+    ["git push", "allow"],
+    ["pnpm test", "deny"],
+    ["pnpm run build", "deny"],
+    ["pnpm test:e2e --reporter dot", "deny"],
+    ["FOO=1 pnpm test:live", "deny"],
+    ["pnpm test src/foo.test.ts", "allow"],
+    ["pnpm lint", "allow"],
+    ['git commit -m "fix pnpm test"', "allow"],
+    ["gh pr comment 12 --body hi", "card"],
+    ["gh pr review 12 --approve", "card"],
+    ["gh issue comment 3 -b x", "card"],
+    ["gh pr create --base staging", "allow"],
+  ];
+  for (const [command, want] of table) expect([command, b(command)]).toEqual([command, want]);
+});
+
+test("mcp table", () => {
+  const send = guard("mcp__e626__slack_send_message", { channel_id: "C1", message: "привет" });
+  expect(send).toEqual({ action: "card", what: "slack_send_message", to: "C1", text: "привет" });
+  expect(guard("mcp__x__slack_schedule_message", {}).action).toBe("card");
+  expect(guard("mcp__x__slack_read_channel", {}).action).toBe("allow");
+  expect(guard("mcp__x__addOrEditJiraIssueComment", { issueIdOrKey: "XEN-1", commentBody: "t" })).toMatchObject({ to: "XEN-1", text: "t" });
+  expect(guard("mcp__x__createJiraIssue", {}).action).toBe("card");
+  expect(guard("mcp__x__transitionJiraIssue", {}).action).toBe("card");
+  expect(guard("mcp__x__getJiraIssue", {}).action).toBe("allow");
+  expect(guard("mcp__neuronet__neuronet_slack", { action: "chat_post", channel: "C2", text: "x" }).action).toBe("card");
+  expect(guard("mcp__neuronet__neuronet_slack", { action: "history" }).action).toBe("allow");
+  expect(guard("SendMessage", { to: "x" }).action).toBe("allow");
+  expect(guard("Read", {}).action).toBe("allow");
+});

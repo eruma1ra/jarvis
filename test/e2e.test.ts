@@ -1,0 +1,270 @@
+import { afterEach, expect, test } from "bun:test";
+import { allowed } from "../src/app";
+import { chunks, telegram } from "../src/tg";
+import { GROUP, OWNER, STRANGER, harness, result, topics } from "./fake";
+
+let h: ReturnType<typeof harness>;
+afterEach(() => h?.stop());
+const topic = (thread: number) => ({ is_topic_message: true, message_thread_id: thread });
+
+test("message in Работа reaches the coordinator and the reply comes back to the topic", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.text("почини", topic(topics.work)));
+  await h.settle();
+  expect(h.tg.sent(topics.work)).toEqual(["эхо: почини"]);
+  expect(h.q.started[0].cwd).toEndWith("Job/neuronet");
+  expect(h.q.started[0].settingSources).toEqual(["user", "project", "local"]);
+  expect(h.q.started[0].permissionMode).toBe("bypassPermissions");
+  expect(h.state.sessions[String(topics.work)].sessionId).toBe("s1");
+});
+
+test("gate: stranger and other chats are dropped, also for buttons; missing config fails closed", async () => {
+  h = harness();
+  await h.app.onUpdate({ update_id: 1, message: { from: { id: STRANGER }, chat: { id: GROUP }, text: "/off" } });
+  await h.app.onUpdate({ update_id: 2, message: { from: { id: OWNER }, chat: { id: -5 }, text: "/off" } });
+  await h.app.onUpdate({ update_id: 3, message: { from: { id: STRANGER }, chat: { id: GROUP }, text: "сделай", ...topic(topics.work) } });
+  await h.app.onUpdate(h.tg.press("pr:review:xsolla/neuronet#1", STRANGER));
+  await h.settle();
+  expect(h.q.started.length).toBe(0);
+  expect(h.state.off).toBeNull();
+  expect(h.pc.hits).toEqual([]);
+  expect(allowed({}, { id: OWNER }, { id: GROUP })).toBe(false);
+});
+
+test("a hand-made topic gets its own session and a second message reuses it", async () => {
+  h = harness();
+  const m = { ...topic(77), reply_to_message: { forum_topic_created: { name: "XEN-1" } } };
+  await h.app.onUpdate(h.tg.text("раз", m));
+  await h.settle();
+  await h.app.onUpdate(h.tg.text("два", m));
+  await h.settle();
+  expect(h.tg.sent(77)).toEqual(["эхо: раз", "эхо: два"]);
+  expect(h.state.sessions["77"].title).toBe("XEN-1");
+  expect(h.q.started.length).toBe(1);
+});
+
+test("feeds and General go to the coordinator with the topic name", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.text("глянь", topic(topics.alerts)));
+  await h.settle();
+  await h.app.onUpdate(h.tg.text("привет"));
+  await h.settle();
+  expect(h.tg.sent(topics.work)).toEqual(["эхо: [Из темы Алерты] глянь", "эхо: [Из темы General] привет"]);
+});
+
+test("AskUserQuestion: card in the topic, press answers, the card shows the choice", async () => {
+  const seen: any[] = [];
+  h = harness({ turn: async function* (_t, o) {
+    const input = { questions: [{ question: "Какой?", options: [{ label: "A" }, { label: "B" }] }] };
+    seen.push(await o.canUseTool("AskUserQuestion", input, {}));
+    yield result("готово");
+  } });
+  await h.app.onUpdate(h.tg.text("спроси", topic(topics.work)));
+  await h.settle();
+  const b = h.tg.buttons();
+  expect(b.map((x) => x.text)).toEqual(["A", "B"]);
+  expect(new TextEncoder().encode(b[0].callback_data).length).toBeLessThan(64);
+  await h.app.onUpdate(h.tg.press(b[1].callback_data));
+  await h.settle();
+  expect(seen[0].updatedInput.answers).toEqual({ "Какой?": "B" });
+  expect(h.tg.calls.some((c) => c.method === "answerCallbackQuery")).toBe(true);
+  expect(h.tg.calls.find((c) => c.method === "editMessageText")!.p.text).toContain("→ B");
+  await h.app.onUpdate(h.tg.press(b[0].callback_data));
+  await h.settle();
+  expect(h.tg.calls.filter((c) => c.method === "answerCallbackQuery").at(-1)!.p.text).toBe("Карточка устарела");
+});
+
+test("a text reply answers the waiting question", async () => {
+  const seen: any[] = [];
+  h = harness({ turn: async function* (_t, o) {
+    seen.push(await o.canUseTool("AskUserQuestion", { questions: [{ question: "Что?", options: [{ label: "A" }, { label: "B" }] }] }, {}));
+    yield result("ok");
+  } });
+  await h.app.onUpdate(h.tg.text("спроси", topic(topics.work)));
+  await h.settle();
+  await h.app.onUpdate(h.tg.text("свой вариант", topic(topics.work)));
+  await h.settle();
+  expect(seen[0].updatedInput.answers).toEqual({ "Что?": "свой вариант" });
+  expect(h.q.started.length).toBe(1);
+});
+
+test("guard: denies, and a send in his name waits for the press", async () => {
+  const seen: any[] = [];
+  h = harness({ turn: async function* (_t, o) {
+    const hook = o.hooks.PreToolUse[0].hooks[0];
+    seen.push(await hook({ tool_name: "Bash", tool_input: { command: "gh pr merge 1 --admin" } }));
+    seen.push(await hook({ tool_name: "mcp__s__slack_send_message", tool_input: { channel_id: "C1", message: "текст" } }));
+    seen.push(await hook({ tool_name: "Read", tool_input: {} }));
+    yield result("ok");
+  } });
+  await h.app.onUpdate(h.tg.text("шли", topic(topics.work)));
+  await h.settle();
+  expect(seen[0].hookSpecificOutput.permissionDecision).toBe("deny");
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Куда: C1");
+  expect(h.tg.sent(topics.work).at(-1)).toContain("текст");
+  const b = h.tg.buttons();
+  expect(b.map((x) => x.text)).toEqual(["Разрешить", "Запретить"]);
+  await h.app.onUpdate(h.tg.press(b[1].callback_data));
+  await h.settle();
+  expect(seen[1].hookSpecificOutput.permissionDecision).toBe("deny");
+  expect(seen[2]).toEqual({});
+});
+
+test("/off stops everything, /on restores what was on, plain text while off gets one line", async () => {
+  let release: () => void = () => {};
+  h = harness({ turn: async function* (t) {
+    if (t === "долго") await new Promise<void>((r) => (release = r));
+    yield result(`эхо: ${t}`);
+  } });
+  await h.app.onUpdate(h.tg.text("долго", topic(topics.work)));
+  await h.settle();
+  await h.app.onUpdate(h.tg.text("/off@elimir_jarvis_bot", topic(topics.pr)));
+  await h.settle();
+  release();
+  expect(h.state.off.sessions).toEqual([String(topics.work)]);
+  expect(h.pc.hits).toEqual(["/reviews/stop {}", `/conveyor/power {"on":false}`]);
+  expect(h.cronCalls).toEqual([{ on: false, ids: undefined }]);
+  expect(h.tg.sent(topics.pr).join("\n")).toContain("Выключено");
+  await h.app.onUpdate(h.tg.text("ещё", topic(topics.work)));
+  await h.settle();
+  expect(h.tg.sent(topics.work).at(-1)).toBe("Выключено. /on включает.");
+  await h.app.tickOnce();
+  expect(h.q.started.length).toBe(1);
+  await h.app.onUpdate(h.tg.text("/on", topic(topics.pr)));
+  await h.settle();
+  expect(h.state.off).toBeNull();
+  expect(h.pc.hits.at(-1)).toBe(`/conveyor/power {"on":true}`);
+  expect(h.cronCalls.at(-1)).toEqual({ on: true, ids: ["aaaaaaaa"] });
+  expect(h.q.started.length).toBe(2);
+  expect(h.q.started[1].resume).toBe("s1");
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Продолжай");
+});
+
+test("/on leaves off what was off before /off", async () => {
+  h = harness({ crons: async () => ({ bbbbbbbb: { was: false, ok: true } }) });
+  await h.app.onUpdate(h.tg.text("/off"));
+  await h.settle();
+  h.state.off.conveyorOn = false;
+  await h.app.onUpdate(h.tg.text("/on"));
+  await h.settle();
+  expect(h.pc.hits.filter((x) => x.includes(`"on":true`))).toEqual([]);
+});
+
+test("/off failure of one part still stops the rest and is reported", async () => {
+  h = harness({ crons: async () => { throw new Error("neuronet down"); } });
+  h.pc.stop();
+  await h.app.onUpdate(h.tg.text("/off"));
+  await h.settle();
+  const text = h.tg.sent(undefined).join("\n");
+  expect(text).toContain("✗ PR-конвейер");
+  expect(text).toContain("✗ Кроны");
+  expect(h.state.off).not.toBeNull();
+});
+
+test("boot: /off from the backlog lands before anything starts", async () => {
+  h = harness({ state: { sessions: { [topics.work]: { key: String(topics.work), thread: topics.work, title: "Работа", cwd: "/x", kind: "coordinator", busy: true, sessionId: "old" } } } });
+  h.tg.push(h.tg.text("сделай", topic(topics.work)), h.tg.text("/off"));
+  await h.app.boot();
+  await h.settle();
+  expect(h.state.off).not.toBeNull();
+  expect(h.q.started.length).toBe(0);
+  expect(h.tg.sent(topics.work).at(-1)).toBe("Выключено. /on включает.");
+});
+
+test("boot: an interrupted session resumes by id", async () => {
+  h = harness({ state: { sessions: { [topics.work]: { key: String(topics.work), thread: topics.work, title: "Работа", cwd: "/x", kind: "coordinator", busy: true, sessionId: "old" } } } });
+  await h.app.boot();
+  await h.settle();
+  expect(h.q.started[0].resume).toBe("old");
+  expect(h.tg.sent(topics.work)[0]).toContain("Продолжай");
+});
+
+test("start_task opens a topic and a session; repo outside Job is refused", async () => {
+  h = harness();
+  const rec = await h.app.startTask({ title: "XEN-1 fix", repo: "neuronet", prompt: "сделай" });
+  await h.settle();
+  expect(h.tg.calls.find((c) => c.method === "createForumTopic")!.p.name).toBe("XEN-1 fix");
+  expect(h.tg.sent(rec.thread)[0]).toContain(".worktrees/xen-1-fix");
+  expect(h.app.startTask({ title: "x", repo: "../..", prompt: "y" })).rejects.toThrow();
+});
+
+test("/status is code only, /away toggles", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.text("/status"));
+  await h.app.onUpdate(h.tg.text("/away"));
+  await h.settle();
+  expect(h.tg.sent(undefined)[0]).toContain("Включено");
+  expect(h.tg.sent(undefined)[1]).toContain("Away включён");
+  expect(h.q.started.length).toBe(0);
+});
+
+test("PR button runs the review; ready opens the draft", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.press("pr:review:xsolla/neuronet#12"));
+  await h.app.onUpdate(h.tg.press("pr:ready:xsolla/neuronet#12"));
+  await h.settle();
+  expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/12"]}`]);
+  expect(h.shCalls).toEqual([["gh", "pr", "ready", "https://github.com/xsolla/neuronet/pull/12"]]);
+});
+
+test("telegram client: splits long text, waits out a 429, keeps the token out of errors", async () => {
+  expect(chunks("a".repeat(9000)).map((c) => c.length)).toEqual([4000, 4000, 1000]);
+  expect(chunks("x\n".repeat(3000)).every((c) => c.length <= 4000)).toBe(true);
+  h = harness();
+  h.tg.tooMany(1);
+  const tg = telegram("SECRET", () => GROUP, h.tg.base, () => Promise.resolve());
+  await tg.send(undefined, "привет");
+  expect(h.tg.sent(undefined)).toEqual(["привет"]);
+  const dead = telegram("SECRET", () => GROUP, "http://127.0.0.1:1", () => Promise.resolve());
+  await expect(dead.call("sendMessage")).rejects.toThrow("sendMessage: network");
+});
+
+test("local API: token, away off falls through, away on answers through the real hook script", async () => {
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { serve } = await import("../src/http");
+  const { telegram } = await import("../src/tg");
+  h = harness();
+  const tg = telegram("T", () => GROUP, h.tg.base, () => Promise.resolve());
+  let on = false;
+  const srv = serve(h.app, { cfg: { ownerId: OWNER, groupId: GROUP, topics }, tg, sh: async () => ({ code: 0, out: `[{"sessionId":"s9","name":"XEN-1 review"}]` }), away: { get: () => on, set() {} } }, "LOCAL", 0);
+  const url = `http://127.0.0.1:${srv.port}`;
+  const headers = { "x-jarvis-token": "LOCAL" };
+  expect((await fetch(`${url}/status`)).status).toBe(403);
+  expect((await fetch(`${url}/status`, { headers })).status).toBe(200);
+  expect((await fetch(`${url}/post`, { method: "POST", headers, body: `{"topic":"nope","text":"x"}` })).status).toBe(400);
+  expect((await fetch(`${url}/post`, { method: "POST", headers, body: `{"topic":"alerts","text":"алерт"}` })).status).toBe(200);
+  expect(h.tg.sent(topics.alerts)).toEqual(["алерт"]);
+  const hook = { session_id: "s9", cwd: "/x/y", tool_input: { questions: [{ question: "Да?", options: [{ label: "Да" }, { label: "Нет" }] }] } };
+  expect((await fetch(`${url}/ask`, { method: "POST", headers, body: JSON.stringify(hook) })).status).toBe(204);
+
+  const dir = mkdtempSync(join(tmpdir(), "jarvis-hook-"));
+  writeFileSync(join(dir, "local-token"), "LOCAL");
+  const run = (extra: Record<string, string>) => {
+    const p = Bun.spawn(["sh", `${import.meta.dir}/../hook-ask.sh`], { stdin: new Blob([JSON.stringify(hook)]), stdout: "pipe", env: { PATH: process.env.PATH!, HOME: dir, JARVIS_DIR: dir, JARVIS_PORT: String(srv.port), ...extra } });
+    return new Response(p.stdout).text();
+  };
+  expect(await run({})).toBe(""); // no away file: nothing happens
+  writeFileSync(join(dir, "away"), "");
+  expect(await run({ JARVIS_SESSION: "1" })).toBe(""); // jarvis's own sessions use their topic
+  on = true;
+  const out = run({});
+  await Bun.sleep(150);
+  expect(h.tg.sent(topics.questions)[0]).toContain("Чат «XEN-1 review»");
+  await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
+  const parsed = JSON.parse(await out);
+  expect(parsed.hookSpecificOutput.permissionDecision).toBe("allow");
+  expect(parsed.hookSpecificOutput.updatedInput.answers).toEqual({ "Да?": "Да" });
+  on = false;
+  srv.stop(true);
+});
+
+test("/away off gives waiting Desktop questions back to the app", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.text("/away"));
+  const wait = h.app.cards.ask(topics.questions, [{ question: "Q", options: [{ label: "A" }] }], "", true);
+  await h.settle();
+  await h.app.onUpdate(h.tg.text("/away"));
+  expect(await wait).toBeNull();
+});

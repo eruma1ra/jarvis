@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { board, bucket, decide, gateOf, tick, type Pr } from "../src/conveyor";
+import { board, bucket, decide, gateOf, moves, tick, type Pr } from "../src/conveyor";
 
 const pr = (o: Partial<Pr> = {}): Pr => ({
   url: "https://github.com/xsolla/ai-task-factory/pull/1", repo: "xsolla/ai-task-factory", number: 1, title: "t", isDraft: false,
@@ -7,9 +7,11 @@ const pr = (o: Partial<Pr> = {}): Pr => ({
   state: "clean", rounds: 1, busy: null, jobFailed: false, ...o,
 });
 const facts = { id: "PR_1", sensitive: false, needsHuman: false };
-const kinds = (p: Pr, f?: typeof facts) => decide(p, f).map((a) => (a.do === "card" ? `card:${a.kind}${a.button ? `:${a.button.label}` : ""}` : a.do === "worker" ? `worker:${a.kind}` : a.do));
-const NN = { repo: "xsolla/neuronet" };
-const QUEUE = "card:ready:🚀 В очередь";
+const kinds = (p: Pr, f?: typeof facts) => decide(p, f).map((a) => (a.do === "card" ? `card:${a.kind}${a.buttons?.length ? `:${a.buttons.map((b) => b.label).join("+")}` : ""}` : a.do));
+const NN = { repo: "xsolla/neuronet", baseRefName: "staging" };
+const LAND = "🚀 Merge when ready";
+const QUEUE = `card:ready:${LAND}`;
+const DRAFT = `card:ready:📂 Из драфта+${LAND}`;
 
 test("decide table: quiet unless a PR is ready or needs him", () => {
   const table: [Partial<Pr>, typeof facts | undefined, string[]][] = [
@@ -23,9 +25,9 @@ test("decide table: quiet unless a PR is ready or needs him", () => {
     [{ state: "stale", ...NN }, undefined, ["reviews"]],
     [{ state: "findings", ...NN }, undefined, ["reviews"]],
     [{ state: "findings" }, undefined, ["reviews"]],
-    [{ state: "findings", jobFailed: true }, undefined, ["worker:fix"]],
-    [{ state: "clean", mergeable: "CONFLICTING" }, undefined, ["worker:conflict"]],
-    [{ state: "clean", ci: "FAILURE" }, undefined, ["worker:ci"]],
+    [{ state: "findings", jobFailed: true }, undefined, []],
+    [{ state: "clean", mergeable: "CONFLICTING" }, undefined, []],
+    [{ state: "clean", ci: "FAILURE" }, undefined, []],
     [{ state: "clean", ci: "PENDING" }, undefined, []],
     [{ state: "clean", ci: null }, undefined, []],
     [{ state: "clean", mergeable: "UNKNOWN" }, undefined, []],
@@ -35,17 +37,18 @@ test("decide table: quiet unless a PR is ready or needs him", () => {
     [{ ...NN }, facts, [QUEUE]],
     [{ ...NN }, { ...facts, sensitive: true }, [QUEUE]],
     [{ ...NN }, { ...facts, needsHuman: true }, [QUEUE]],
-    [{ ...NN, isDraft: true }, facts, ["card:ready:📂 Из драфта"]],
-    [{ gate: "approval" }, facts, ["card:ready"]],
+    [{ ...NN, isDraft: true }, facts, [DRAFT]],
+    [{ gate: "approval" }, facts, [QUEUE]],
     [{ repo: "xsolla/ai-task-factory", gate: "pass" }, facts, [QUEUE]],
     [{ repo: "xsolla/neuronet-automations" }, facts, ["card:ready"]],
-    [{ repo: "xsolla/neuronet-automations", title: "[no auto-merge] x" }, facts, ["card:ready:🔀 Влить в main"]],
+    [{ repo: "xsolla/neuronet-automations", title: "[no auto-merge] x" }, facts, [QUEUE]],
+    [{ repo: "xsolla/neuronet", baseRefName: "main" }, facts, ["card:ready"]],
     [{ repo: "xsolla/mini-apps" }, facts, ["card:ready"]],
-    [{ repo: "xsolla/other" }, facts, ["card:ready"]],
+    [{ repo: "xsolla/other" }, facts, [QUEUE]],
     [{ paperclip: true, state: "none" }, undefined, []],
     [{ paperclip: true, state: "findings" }, undefined, []],
     [{ paperclip: true, ci: "FAILURE" }, undefined, []],
-    [{ paperclip: true, isDraft: true }, facts, ["card:ready:📂 Из драфта"]],
+    [{ paperclip: true, isDraft: true }, facts, [DRAFT]],
     [{ rounds: 6, state: "none" }, undefined, ["reviews"]],
     [{ rounds: 6, ...NN }, facts, [QUEUE]],
   ];
@@ -71,14 +74,14 @@ test("gate: only required and security checks count", () => {
   for (const [all, req, want] of table) expect([all, gateOf(all, req.map((n) => c(n, ""))).gate]).toEqual([all, want]);
 });
 
-test("gate drives the decision: approval is a card not a worker, junk and CI repairs offer a bypass", () => {
+test("gate drives the decision: approval is a card, red says nothing, junk and CI repairs offer a bypass", () => {
   const atf = { ci: "FAILURE", gate: "approval" as const };
-  expect(kinds(pr(atf), facts)).toEqual(["card:ready"]);
+  expect(kinds(pr(atf), facts)).toEqual([QUEUE]);
   expect((decide(pr(atf), facts)[0] as any).text).toContain("апрув CODEOWNER");
   expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "pass" }), facts)).toEqual([QUEUE]);
   expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "noise" }), facts)).toEqual(["card:bypass:⚡ Байпас"]);
   expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "fail" }), { ...facts, ciFix: true })).toEqual(["card:bypass:⚡ Байпас"]);
-  expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "fail" }), facts)).toEqual(["worker:ci"]);
+  expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "fail" }), facts)).toEqual([]);
   expect(kinds(pr({ ...NN, ci: "PENDING", gate: "pending" }), facts)).toEqual([]);
   expect(bucket(pr(atf))).toBe("ready");
 });
@@ -105,9 +108,11 @@ test("board: link and status per PR, open and restart buttons, the next step on 
   expect(a.text).toContain("ревью: есть замечания");
   expect(a.text).toContain("тесты 🟢");
   expect(a.text.indexOf("Готовы")).toBeLessThan(a.text.indexOf("В работе"));
-  expect(a.rows[0]!.map((x) => x.label)).toEqual(["🌐 neuronet#7", "🔁 Ревью", "🚀 В очереди".replace("В очереди", "В очередь")]);
+  expect(a.rows[0]!.map((x) => x.label)).toEqual(["🌐 neuronet#7", "🔁 Ревью"]);
+  expect(a.rows[1]!.map((x) => x.label)).toEqual([LAND]);
   expect(a.rows[0]![0]!.url).toBe("https://github.com/xsolla/neuronet/pull/7");
-  expect(a.rows[1]!.map((x) => x.label)).toEqual(["🌐 ai-task-factory#8", "🔁 Ревью"]);
+  expect(a.rows[2]!.map((x) => x.label)).toEqual(["🌐 ai-task-factory#8", "🔁 Ревью"]);
+  expect(a.rows[3]!.map((x) => x.label)).toEqual([LAND]);
   expect(a.key).toBe(b.key);
   expect(board([], "12:00").text).toContain("Открытых PR нет");
   const many = Array.from({ length: 30 }, (_, i) => pr({ number: i, title: "т".repeat(200) }));
@@ -127,7 +132,7 @@ test("tick: one action per head, a new head resets, no chatter at all, the list 
   const d = {
     paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, log() {},
     sh: async () => ({ code: 0, out: "x" }),
-    card: async (t: string) => cards.push(t), worker: async () => {},
+    card: async (t: string) => cards.push(t),
     board: async (p: Pr[]) => boards.push(p.length),
   };
   await tick(d); await tick(d);
@@ -147,8 +152,22 @@ test("tick: facts failure never queues", async () => {
   await tick({
     paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, log() {},
     sh: async (c) => { calls.push(c); return { code: 1, out: "boom" }; },
-    card: async () => {}, worker: async () => {},
+    card: async () => {},
   });
   expect(calls.some((c) => c.includes("graphql"))).toBe(false);
   srv.stop(true);
+});
+
+test("moves: 🚀 on every PR that can land, his buttons only, a broken PR offers a fix", () => {
+  const labels = (o: Partial<Pr>, waiting = false) => moves(pr(o), waiting, "u").map((b) => b.label);
+  expect(labels({ ...NN, state: "running", ci: "PENDING" })).toEqual([LAND]);
+  expect(labels({ ...NN, isDraft: true, state: "none" })).toEqual(["📂 Из драфта", LAND]);
+  expect(labels({ ...NN }, true)).toEqual(["✖️ Не вливать"]);
+  expect(labels({ ...NN, isInMergeQueue: true })).toEqual([]);
+  expect(labels({ ...NN, mergeable: "CONFLICTING" })).toEqual(["🛠 Починить"]);
+  expect(labels({ ...NN, ci: "FAILURE" })).toEqual([LAND, "🛠 Починить"]);
+  expect(labels({ repo: "xsolla/neuronet", baseRefName: "main" })).toEqual([]);
+  expect(labels({ repo: "xsolla/mini-apps" })).toEqual([]);
+  expect(labels({ ...NN, gate: "noise" })).toEqual([LAND, "⚡ Байпас"]);
+  expect(labels({ paperclip: true, ci: "FAILURE" })).toEqual([LAND]);
 });

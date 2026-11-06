@@ -20,11 +20,10 @@ const segments = (command: string) =>
 
 function bash(command: string): Verdict {
   for (const s of segments(command)) {
-    if (/^gh\s+pr\s+merge\b/.test(s)) {
-      if (/\s--admin\b/.test(s)) return { action: "deny", reason: "`--admin` запрещён: мерж только через очередь и зелёный CI." };
-      return { action: "card", what: "Мерж PR", to: s.split(/\s+/).slice(3).join(" "), text: s };
-    }
-    if (/enqueuePullRequest/.test(s)) return { action: "card", what: "Очередь мержа", to: "GitHub", text: s };
+    if (/^gh\s+pr\s+merge\b|enqueuePullRequest|enablePullRequestAutoMerge|mergePullRequest|\/pulls\/\d+\/merge\b/.test(s))
+      return { action: "deny", reason: "Вливает только Элимир кнопкой в Telegram. Открой PR и скажи, что проверить." };
+    if (/^gh\s+pr\s+ready\b/.test(s)) return { action: "deny", reason: "Из драфта открывает только Элимир кнопкой в Telegram." };
+    if (/^gh\s+pr\s+create\b/.test(s) && !/\s(--draft|-d)(\s|$)/.test(s)) return { action: "deny", reason: "PR открывай только драфтом: `gh pr create --draft`." };
     if (/^git(?:\s+-\S+(?:\s+\S+)?)*\s+push\b/.test(s)) {
       const refs = s.split(/\s+/).slice(s.split(/\s+/).indexOf("push") + 1).filter((a) => !a.startsWith("-"));
       if (refs.some((r) => PROTECTED.test(r.split(":").pop()!)))

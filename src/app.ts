@@ -4,14 +4,15 @@ import { resolve } from "node:path";
 import { createSdkMcpServer, tool, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { cards as makeCards } from "./cards";
-import { board, bucket, enqueue, esc, isReady, openPrs, phase, reviewsAll, reviewsOne, tick, type Btn, type Pr } from "./conveyor";
+import { AGENTS, type Agent } from "./agents";
+import { board, bucket, canLand, enqueue, esc, landing, link, openPrs, phase, reviewsAll, reviewsOne, stuck, tick, type Btn, type Pr } from "./conveyor";
 import { sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
 
-export type Topics = { work: number; pr: number; questions: number; alerts: number; factory?: number; infra?: number };
+export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string }; alerts: Record<string, number>; tickets?: string[]; gatewayFails?: number };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string }; alerts: Record<string, number>; tickets?: string[]; gatewayFails?: number; whenReady?: Record<string, number> };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
 /** Rows of an alert-watch summary that still need someone. */
@@ -31,8 +32,8 @@ export type AppDeps = {
 const CODEX_MARK = "cache/jarvis-codex/out"; // the -o path in the command line of every Codex worker
 const GATEWAY_HEALTH = "https://mcp.neuronet.xsolla.com/health";
 const MEMORY_HEALTH = "http://127.0.0.1:9077/health"; // local Hindsight, LaunchAgent local.hindsight
-const COMMAND = /^\/(on|off|status|away|review|prs|menu|start)(?:@\w+)?(?:\s+(\S+))?\s*$/;
-const WORDS: Record<string, string> = { "📋 pr": "prs", pr: "prs", prs: "prs", "пр": "prs", "пиары": "prs", "🎛 пульт": "status", "пульт": "status" };
+const COMMAND = /^\/(on|off|status|away|review|prs|agents|menu|start)(?:@\w+)?(?:\s+(\S+))?\s*$/;
+const WORDS: Record<string, string> = { "📋 pr": "prs", pr: "prs", prs: "prs", "пр": "prs", "пиары": "prs", "🎛 пульт": "status", "пульт": "status", "🤖 агенты": "agents", "агенты": "agents" };
 const clock = () => new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Vladivostok" });
 const PR_REF = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\/pull\/|#)(\d+)/;
 const MEDIA = ["photo", "voice", "video", "video_note", "audio", "document", "sticker"];
@@ -61,6 +62,7 @@ export function createApp(d: AppDeps) {
     return (state.sessions[key] ??= { key, ...(thread ? { thread } : {}), title, cwd: `${d.jobDir}/neuronet`, kind: "coordinator", ...(brief ? { brief } : {}), busy: false });
   }
   const coordinator = () => desk(t.work, "Работа");
+  const agentDesk = (a: Agent) => desk(t[a.id], a.title, a.brief);
 
   /** Every Claude session on this Mac: Desktop chats, background ones. */
   async function peers() {
@@ -89,8 +91,8 @@ export function createApp(d: AppDeps) {
   }
 
   function tools(rec: Rec): Options["mcpServers"] {
-    const post = tool("post", "Написать в тему Telegram: work, pr, questions, alerts, factory, infra. Только статусы и ссылки.",
-      { topic: z.enum(["work", "pr", "questions", "alerts", "factory", "infra"]), text: z.string() },
+    const post = tool("post", "Написать в другую тему Telegram. Только статусы и ссылки.",
+      { topic: z.enum(["work", "pr", "questions", "alerts", ...AGENTS.map((a) => a.id)]), text: z.string() },
       async (a) => { await tg.send(t[a.topic], a.text, undefined, { md: true }); return ok("отправлено"); });
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
@@ -109,7 +111,8 @@ export function createApp(d: AppDeps) {
       async () => ok((await peers()).map((p) => `${p.name} | ${p.status} | ${p.cwd}`).join("\n") || "пусто"));
     const list = tool("list_tasks", "Список сессий и что они делают.", {},
       async () => ok(Object.values(state.sessions).filter((r) => !r.closed).map((r) => `${r.title}: ${sessions.status(r)}`).join("\n") || "пусто"));
-    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [start, list, all, post] }) };
+    // An agent does its own work; only the coordinator opens new sessions, and only on his word.
+    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.brief ? [list, all, post] : [start, list, all, post] }) };
   }
 
   const switchDeps = (thread?: number): SwitchDeps => ({
@@ -135,16 +138,30 @@ export function createApp(d: AppDeps) {
     return { text: out.join("\n"), rows: [
       [state.off ? { label: "🟢 Включить всё", data: "u:on" } : { label: "🔴 Выключить всё", data: "u:off" }],
       [{ label: `✈️ Away: ${away ? "выключить" : "включить"}`, data: "u:away" }, { label: "🔁 Ревью всем", data: "u:reviewall" }],
-      [{ label: "📋 Мои PR", data: "u:prs" }, { label: "🔄 Обновить", data: "u:panel" }],
+      [{ label: "📋 Мои PR", data: "u:prs" }, { label: "🤖 Агенты", data: "u:agents" }, { label: "🔄 Обновить", data: "u:panel" }],
     ] };
+  }
+
+  /** The agents: a press starts one, it reports in its own topic. Nothing here starts by itself. */
+  function agentsPanel(): { text: string; rows: Btn[][] } {
+    const list = AGENTS.filter((a) => t[a.id]);
+    const rec = (a: Agent) => state.sessions[String(t[a.id])];
+    const lines = list.map((a) => `${a.icon} <b>${esc(a.title)}</b>: ${rec(a) ? esc(sessions.status(rec(a)!)) : "спит"}`);
+    const rows: Btn[][] = list.map((a) => [
+      rec(a)?.busy ? { label: `⏹ ${a.title}`, data: `a:stop:${a.id}` } : { label: `▶️ ${a.title}`, data: `a:go:${a.id}` },
+      { label: "💬 Тема", url: `https://t.me/c/${String(chat()).replace(/^-100/, "")}/${t[a.id]}` },
+    ]);
+    rows.push([{ label: "🚀 Запустить всех", data: "a:all" }, { label: "🔄 Обновить", data: "a:panel" }]);
+    return { text: ["🤖 <b>Агенты</b>", "Сами не стартуют. Нажал — агент начал и отчитался в своей теме. Не вливают и не пишут от твоего имени.", "", ...lines].join("\n"), rows };
   }
   const status = async () => (await panel()).text.replace(/<[^>]+>/g, "");
 
-  const listBoard = async () => board((await openPrs(d.paperclip, d.sh)).prs, clock());
+  const waiting = () => Object.keys(state.whenReady ?? {});
+  const listBoard = async () => board((await openPrs(d.paperclip, d.sh)).prs, clock(), waiting());
 
   /** The pinned list in topic PR, rewritten in place: no notification, always current. */
   async function liveBoard(prs: Pr[]) {
-    const b = board(prs, clock());
+    const b = board(prs, clock(), waiting());
     if (state.board && state.board.key === b.key) return;
     if (!state.board || !(await tg.edit(state.board.id, b.text, b.rows))) {
       const m = await tg.send(t.pr, b.text, b.rows, { html: true });
@@ -154,9 +171,35 @@ export function createApp(d: AppDeps) {
     save();
   }
 
-  /** One door for every PR button. A stale card cannot act: the PR must still be ready. */
+  /** Into the queue or straight into the base, with the head pinned. Only ever behind his press. */
+  async function land(pr: Pr) {
+    if (landing(pr) === "merge") {
+      const r = await d.sh(["gh", "pr", "merge", pr.url, "--squash", "--match-head-commit", pr.head]);
+      return r.code === 0 ? "🔀 Влит" : `Не влился: ${r.out.slice(0, 150)}`;
+    }
+    const v = await d.sh(["gh", "pr", "view", pr.url, "--json", "id", "-q", ".id"]);
+    const r = v.code === 0 ? await enqueue(pr, v.out.trim(), d.sh) : v;
+    return r.code === 0 ? "🚀 В очереди" : `Не встал в очередь: ${r.out.slice(0, 150)}`;
+  }
+
+  /** PRs he pressed 🚀 on, now clean and green. /off stops this with the rest of the tick. */
+  async function landWaiting() {
+    const wish = state.whenReady ?? {};
+    if (!Object.keys(wish).length) return;
+    const { prs } = await openPrs(d.paperclip, d.sh);
+    for (const url of Object.keys(wish)) {
+      const pr = prs.find((p) => p.url === url);
+      if (pr && !pr.isInMergeQueue && !canLand(pr)) continue;
+      delete wish[url];
+      if (pr && !pr.isInMergeQueue) await tg.send(t.pr, `${esc(await land(pr))}: ${link(pr)}`, undefined, { html: true });
+    }
+    save();
+  }
+
+  /** One door for every PR button. */
   async function act(verb: string, url: string) {
     if (verb === "review") { const r = await reviewsOne(d.paperclip, url); return r.ok ? "🔁 Ревью запущено" : `Не запустилось: ${r.status}`; }
+    if (verb === "unland") { delete state.whenReady?.[url]; save(); return "✖️ Не вливаю"; }
     const pr = (await openPrs(d.paperclip, d.sh)).prs.find((p) => p.url === url);
     if (!pr) return "PR уже закрыт";
     if (verb === "ready") {
@@ -169,18 +212,27 @@ export function createApp(d: AppDeps) {
       const r = await d.sh(["gh", "pr", "merge", url, "--admin", "--squash", "--match-head-commit", pr.head]);
       return r.code === 0 ? "⚡ Влит байпасом" : `Не влился: ${r.out.slice(0, 150)}`;
     }
-    if (!isReady(pr)) return `Пока нельзя: ${phase(pr)}`;
-    if (verb === "merge") {
-      const r = await d.sh(["gh", "pr", "merge", url, "--squash", "--match-head-commit", pr.head]);
-      return r.code === 0 ? "🔀 Влит" : `Не влился: ${r.out.slice(0, 150)}`;
+    if (verb === "fix") {
+      const kind = stuck(pr);
+      if (!kind) return `Чинить нечего: ${phase(pr)}`;
+      await worker(pr, kind);
+      return "🛠 Рабочий запущен";
     }
-    const v = await d.sh(["gh", "pr", "view", url, "--json", "id", "-q", ".id"]);
-    const r = v.code === 0 ? await enqueue(pr, v.out.trim(), d.sh) : v;
-    return r.code === 0 ? "🚀 В очереди" : `Не встал в очередь: ${r.out.slice(0, 150)}`;
+    if (!landing(pr)) return "Этот PR вливается не отсюда.";
+    if (pr.isDraft) {
+      const r = await d.sh(["gh", "pr", "ready", url]);
+      if (r.code !== 0) return `Не открылся: ${r.out.slice(0, 150)}`;
+      delete state.seen[url];
+      pr.isDraft = false;
+    }
+    if (canLand(pr)) return land(pr);
+    (state.whenReady ??= {})[url] = Date.now();
+    save();
+    return "🚀 Вольётся, когда будет готов";
   }
 
   async function menu(thread?: number) {
-    await tg.send(thread, "Кнопки внизу: 📋 PR и 🎛 Пульт. Они работают в любой теме.", undefined, { keyboard: true });
+    await tg.send(thread, "Кнопки внизу: 📋 PR, 🤖 Агенты и 🎛 Пульт. Они работают в любой теме.", undefined, { keyboard: true });
   }
 
   /** The manual door: reviews start by themselves, this is for when something broke. */
@@ -198,6 +250,7 @@ export function createApp(d: AppDeps) {
     if (cmd === "on") return void run(() => on(switchDeps(thread)));
     if (cmd === "status") { const p = await panel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "prs") { const b = await listBoard(); return void (await tg.send(thread, b.text, b.rows, { html: true })); }
+    if (cmd === "agents") { const p = agentsPanel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "menu" || cmd === "start") return menu(thread);
     if (cmd === "review") return review(thread, arg);
     d.away.set(!d.away.get());
@@ -212,8 +265,8 @@ export function createApp(d: AppDeps) {
     if (state.off) return void (await tg.send(thread, "Выключено. /on включает."));
     if (cards.reply(thread, text)) return;
     if (thread === t.work) return sessions.send(coordinator(), text);
-    if (t.factory && thread === t.factory) return sessions.send(desk(thread, "AI Factory", "factory.md"), text);
-    if (t.infra && thread === t.infra) return sessions.send(desk(thread, "Инфра", "infra.md"), text);
+    const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);
+    if (agent) return sessions.send(agentDesk(agent), text);
     const fixed = thread === undefined ? "General" : thread === t.pr ? "PR" : thread === t.questions ? "Вопросы" : thread === t.alerts ? "Алерты" : null;
     if (fixed) return sessions.send(desk(thread, fixed), text);
     const rec = (state.sessions[String(thread)] ??= {
@@ -233,6 +286,16 @@ export function createApp(d: AppDeps) {
     const msg: number = cb.message?.message_id;
     const thread: number | undefined = cb.message?.is_topic_message ? cb.message.message_thread_id : undefined;
     const toast = (text?: string) => tg.call("answerCallbackQuery", { callback_query_id: cb.id, ...(text ? { text: text.slice(0, 190) } : {}) }).catch(() => {});
+    if (ns === "a") {
+      const redraw = async () => { const p = agentsPanel(); await tg.edit(msg, p.text, p.rows); };
+      if (what === "panel") { await toast("Обновлено"); return redraw(); }
+      if (state.off) return void (await toast("Выключено. Сначала включи."));
+      const list = AGENTS.filter((a) => t[a.id] && (what === "all" || a.id === ref));
+      if (what === "stop") list.forEach((a) => sessions.stop(agentDesk(a)));
+      else list.filter((a) => !agentDesk(a).busy).forEach((a) => sessions.send(agentDesk(a), a.go));
+      await toast(what === "stop" ? "⏹ Остановлен" : what === "all" ? "🚀 Запущены" : "▶️ Запущен");
+      return redraw();
+    }
     if (ns === "t") {
       if (state.off) return void (await toast("Выключено"));
       sessions.send(coordinator(), `Возьми в работу тикет ${ref}: прочитай его, найди репозиторий и заведи задачу через start_task.`);
@@ -245,6 +308,7 @@ export function createApp(d: AppDeps) {
       if (what === "refresh") { await toast("Обновлено"); return redraw(); }
       if (what === "panel") { await toast(); return repanel(); }
       if (what === "prs") { await toast(); return onCommand("prs", thread); }
+      if (what === "agents") { await toast(); return onCommand("agents", thread); }
       if (what === "off" || what === "on") { await toast(what === "off" ? "Выключаю" : "Включаю"); await onCommand(what, thread); await chain; return repanel(); }
       if (what === "away") { d.away.set(!d.away.get()); if (!d.away.get()) await cards.cancelDesktop(); await toast(d.away.get() ? "Away включён" : "Away выключен"); return repanel(); }
       if (state.off) return void (await toast("Выключено. Сначала включи."));
@@ -282,17 +346,18 @@ export function createApp(d: AppDeps) {
 
   async function tickOnce() {
     if (state.off) return;
+    await landWaiting();
     await tick({
-      paperclip: d.paperclip, sh: d.sh, seen: state.seen, log, worker, board: liveBoard,
-      card: (text, url, b) => tg.send(t.pr, text, [[...(b ? [b] : []), { label: "🌐 Открыть", url }]], { html: true }),
+      paperclip: d.paperclip, sh: d.sh, seen: state.seen, log, board: liveBoard, waiting: waiting(),
+      card: (text, url, b) => tg.send(t.pr, text, [...(b?.length ? [b] : []), [{ label: "🌐 Открыть", url }]], { html: true }),
     });
     save();
   }
 
-  /** Daily: the local infra agent reads what tripped agents and fixes the cause. */
-  function papercutsOnce() {
+  /** Daily: one card when something tripped agents. The Инфра agent starts on his press. */
+  async function papercutsOnce() {
     if (state.off || !t.infra || !d.papercuts?.()) return;
-    sessions.send(desk(t.infra, "Инфра", "infra.md"), "Разбери ~/.claude/papercuts.md.");
+    await tg.send(t.infra, "🧰 В papercuts есть новые строки.", [[{ label: "▶️ Разобрать", data: "a:go:infra" }]]);
   }
 
   /** Hourly: what alert-watch still holds open goes to topic Алерты, once per signature. */

@@ -8,9 +8,13 @@ test("bash table", () => {
     ["ls -la", "allow"],
     ["gh pr merge 12 --admin", "deny"],
     ["cd x && gh pr merge --admin 12 --squash", "deny"],
-    ["gh pr merge 12 --auto", "card"],
+    ["gh pr merge 12 --auto", "deny"],
+    ["gh pr ready 12", "deny"],
+    ["gh api -X PUT repos/x/y/pulls/3/merge", "deny"],
+    ["gh pr create --base staging --title x", "deny"],
+    ["gh pr create --draft --base staging", "allow"],
     ["gh pr view 12", "allow"],
-    ["gh api graphql -f query='mutation{enqueuePullRequest(input:{})}'", "card"],
+    ["gh api graphql -f query='mutation{enqueuePullRequest(input:{})}'", "deny"],
     ["git push origin main", "deny"],
     ["git push origin HEAD:staging", "deny"],
     ["git push -u origin develop", "deny"],
@@ -29,8 +33,7 @@ test("bash table", () => {
     ["gh pr comment 12 --body hi", "card"],
     ["gh pr review 12 --approve", "card"],
     ["gh issue comment 3 -b x", "card"],
-    ["gh pr create --base staging", "allow"],
-  ];
+      ];
   for (const [command, want] of table) expect([command, b(command)]).toEqual([command, want]);
 });
 

@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { AGENTS } from "./agents";
 import { createApp, newState, type Config, type State, type Topics } from "./app";
 import { cronCallAllowed } from "./guard";
 import { serve } from "./http";
@@ -135,7 +136,7 @@ async function setup() {
   }
   const chat = await tg.call("getChat", { chat_id: group });
   if (!chat.is_forum) throw new Error("В группе выключены темы. Включи их в настройках группы и повтори.");
-  const names: [keyof Topics, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"], ["factory", "AI Factory"], ["infra", "Инфра"]];
+  const names: [string, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"], ...AGENTS.map((a): [string, string] => [a.id, a.title])];
   const topics = (cfg.topics ?? {}) as Topics;
   for (const [k, name] of names)
     if (!topics[k]) topics[k] = (await tg.call("createForumTopic", { chat_id: group, name })).message_thread_id;
@@ -144,12 +145,12 @@ async function setup() {
   await tg.call("setMyCommands", {
     scope: { type: "chat", chat_id: group },
     commands: [
-      { command: "prs", description: "Мои PR: статусы, ссылки, кнопки" }, { command: "status", description: "Пульт" },
+      { command: "prs", description: "Мои PR: статусы, ссылки, кнопки" }, { command: "agents", description: "Агенты: запустить и остановить" }, { command: "status", description: "Пульт" },
       { command: "review", description: "Ревью вручную: все PR или ссылка" }, { command: "menu", description: "Кнопки внизу" }, { command: "off", description: "Выключить всё" },
       { command: "on", description: "Включить всё" }, { command: "away", description: "Вопросы из Desktop сюда: вкл/выкл" },
     ],
   });
-  await tg.send(undefined, "Кнопки внизу: 📋 PR и 🎛 Пульт. Они работают в любой теме.", undefined, { keyboard: true });
+  await tg.send(undefined, "Кнопки внизу: 📋 PR, 🤖 Агенты и 🎛 Пульт. Они работают в любой теме.", undefined, { keyboard: true });
   console.log("Готово:", JSON.stringify(topics));
 }
 
@@ -182,7 +183,7 @@ async function run() {
   const alertsTick = () => app.alertsOnce().catch((e) => log("alerts", String(e)));
   setTimeout(alertsTick, 60_000);
   setInterval(alertsTick, 3_600_000);
-  setInterval(() => app.papercutsOnce(), 86_400_000);
+  setInterval(() => app.papercutsOnce().catch((e) => log("papercuts", String(e))), 86_400_000);
   const quarter = () => { app.ticketsOnce().catch((e) => log("tickets", String(e))); app.gatewayOnce().catch((e) => log("gateway", String(e))); };
   setTimeout(quarter, 90_000);
   setInterval(quarter, 900_000);

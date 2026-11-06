@@ -205,7 +205,7 @@ test("/status is the panel with buttons, /away toggles, no model involved", asyn
 });
 
 test("the bottom buttons and plain words open the PR list and the panel in any topic", async () => {
-  const pr = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "findings", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
+  const pr = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", baseRefName: "staging", state: "findings", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
   h = harness({ prs: [pr] });
   await h.app.onUpdate(h.tg.text("📋 PR", topic(topics.work)));
   await h.app.onUpdate(h.tg.text("пр", topic(topics.work)));
@@ -219,32 +219,101 @@ test("the bottom buttons and plain words open the PR list and the panel in any t
   expect(h.q.started.length).toBe(0);
 });
 
-test("list buttons: restart from the list, a stale queue press is refused, refresh rewrites in place", async () => {
-  const pr = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "findings", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
+test("list buttons: restart from the list, 🚀 on an unready PR waits instead of acting, refresh rewrites in place", async () => {
+  const pr = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", baseRefName: "staging", state: "findings", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
   h = harness({ prs: [pr] });
   await h.app.onUpdate(h.tg.press("u:review:xsolla/neuronet#1"));
-  await h.app.onUpdate(h.tg.press("u:queue:xsolla/neuronet#1"));
+  await h.app.onUpdate(h.tg.press("u:land:xsolla/neuronet#1"));
   await h.app.onUpdate(h.tg.press("u:refresh"));
   await h.settle();
   expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/1"]}`]);
   expect(h.shCalls.filter((c) => !c.includes("checks"))).toEqual([]);
   const toasts = h.tg.calls.filter((c) => c.method === "answerCallbackQuery").map((c) => c.p.text);
   expect(toasts[0]).toContain("Ревью запущено");
-  expect(toasts[1]).toContain("Пока нельзя");
+  expect(toasts[1]).toContain("Вольётся, когда будет готов");
+  expect(Object.keys(h.state.whenReady)).toEqual([pr.url]);
   expect(h.tg.calls.filter((c) => c.method === "editMessageText").length).toBe(3);
 });
 
 test("a ready PR goes to the queue only on the press, and merges with the head pinned", async () => {
-  const q = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "clean", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
+  const q = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", baseRefName: "staging", state: "clean", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
   const m = { ...q, url: "https://github.com/xsolla/neuronet-automations/pull/2", repo: "xsolla/neuronet-automations", number: 2, title: "[no auto-merge] t" };
   h = harness({ prs: [q, m], sh: async () => ({ code: 0, out: "PR_ID\n" }) });
-  await h.app.onUpdate(h.tg.press("pr:queue:xsolla/neuronet#1"));
-  await h.app.onUpdate(h.tg.press("pr:merge:xsolla/neuronet-automations#2"));
+  await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet#1"));
+  await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet-automations#2"));
   await h.settle();
   expect(h.tg.sent(topics.pr)).toEqual([]);
   const toasts = h.tg.calls.filter((c) => c.method === "answerCallbackQuery").map((c) => c.p.text);
   expect(toasts[0]).toContain("В очереди");
   expect(toasts[1]).toContain("Влит");
+});
+
+test("🚀 lands by itself once ready, says so once, and never while off", async () => {
+  const q: any = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "running", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 1, baseRefName: "staging", head: "abc", isDraft: true, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null };
+  const calls: string[][] = [];
+  h = harness({ prs: [q], sh: async (c) => { calls.push(c); return { code: c.includes("checks") ? 1 : 0, out: c.includes("labels,files") ? `{"labels":[],"files":[]}` : "PR_ID" }; } });
+  await h.app.onUpdate(h.tg.press("u:land:xsolla/neuronet#1"));
+  await h.settle();
+  expect(calls.some((c) => c.join(" ") === `gh pr ready ${q.url}`)).toBe(true);
+  q.isDraft = false;
+  await h.app.tickOnce();
+  expect(calls.some((c) => c.includes("graphql"))).toBe(false);
+  q.state = "clean";
+  h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
+  await h.app.tickOnce();
+  expect(calls.some((c) => c.includes("graphql"))).toBe(false);
+  h.state.off = null;
+  await h.app.tickOnce();
+  await h.app.tickOnce();
+  expect(calls.filter((c) => c.includes("graphql")).length).toBe(1);
+  expect(h.tg.sent(topics.pr).filter((x) => x.includes("В очереди")).length).toBe(1);
+  expect(h.state.whenReady).toEqual({});
+});
+
+test("✖️ takes the wish back, 🛠 starts a worker only on the press", async () => {
+  const q: any = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "clean", mergeable: "CONFLICTING", ci: "SUCCESS", rounds: 1, baseRefName: "staging", head: "abc", isDraft: false, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null };
+  h = harness({ prs: [q], sh: async (c) => ({ code: c.includes("checks") ? 1 : 0, out: "" }) });
+  await h.app.tickOnce();
+  await h.settle();
+  expect(h.q.started.length).toBe(0);
+  await h.app.onUpdate(h.tg.press("u:fix:xsolla/neuronet#1"));
+  await h.settle();
+  expect(h.q.started.length).toBe(1);
+  h.state.whenReady = { [q.url]: 1 };
+  await h.app.onUpdate(h.tg.press("u:unland:xsolla/neuronet#1"));
+  expect(h.state.whenReady).toEqual({});
+});
+
+test("agents: nothing starts alone, a press starts one in its topic, all at once, stop works, a topic message reaches its agent", async () => {
+  h = harness({ turn: async function* (t) { yield result(`эхо: ${t}`); } });
+  await h.app.onUpdate(h.tg.text("/agents", topic(topics.work)));
+  await h.settle();
+  expect(h.q.started.length).toBe(0);
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Сами не стартуют");
+  await h.app.onUpdate(h.tg.press("a:go:factory"));
+  await h.settle();
+  expect(h.q.started.length).toBe(1);
+  expect(h.tg.sent(topics.factory).at(-1)).toContain("упавшие заказы");
+  expect(h.q.started[0].systemPrompt.append).toContain("контроль");
+  await h.app.onUpdate(h.tg.press("a:all"));
+  await h.settle();
+  expect(h.tg.sent(topics.models).at(-1)).toContain("модели");
+  await h.app.onUpdate(h.tg.text("а теперь кроны", topic(topics.models)));
+  await h.settle();
+  expect(h.tg.sent(topics.models).at(-1)).toContain("а теперь кроны");
+  h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
+  const before = h.tg.sent(topics.infra).length;
+  await h.app.onUpdate(h.tg.press("a:go:infra"));
+  await h.settle();
+  expect(h.tg.sent(topics.infra).length).toBe(before);
+});
+
+test("papercuts: a daily card, the Инфра agent starts only on the press", async () => {
+  h = harness({ papercuts: () => true } as any);
+  await h.app.papercutsOnce();
+  await h.settle();
+  expect(h.q.started.length).toBe(0);
+  expect(h.tg.sent(topics.infra).at(-1)).toContain("papercuts");
 });
 
 test("tickets: first run stays silent, a new one gets a card, its button goes to the coordinator", async () => {

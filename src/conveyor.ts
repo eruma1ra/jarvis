@@ -14,7 +14,7 @@ export type Facts = { sensitive: boolean; needsHuman: boolean; ciFix?: boolean }
 export type Gate = "pass" | "pending" | "fail" | "approval" | "noise";
 export type Check = { name: string; bucket: string };
 export type Btn = { label: string; data?: string; url?: string };
-export type Act = { do: "reviews" } | { do: "worker"; kind: "ci" | "conflict" | "fix" } | { do: "card"; kind: string; text: string; button?: Btn };
+export type Act = { do: "reviews" } | { do: "card"; kind: string; text: string; buttons?: Btn[] };
 
 const BUSY_STATES = new Set(["running", "fixing", "queued", "fixq"]);
 const RED = new Set(["FAILURE", "ERROR"]);
@@ -46,37 +46,57 @@ export { esc };
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const name = (pr: Pr) => `${pr.repo.split("/")[1]}#${pr.number}`;
 const ref = (pr: Pr) => `${pr.repo}#${pr.number}`;
-const link = (pr: Pr) => `<a href="${esc(pr.url)}">${esc(name(pr))}</a>`;
+export const link = (pr: Pr) => `<a href="${esc(pr.url)}">${esc(name(pr))}</a>`;
 export const isReady = (pr: Pr) => pr.state === "clean" && (gate(pr) === "pass" || gate(pr) === "approval") && pr.mergeable === "MERGEABLE" && !pr.isInMergeQueue;
 /** A clean PR that only a bypass can land: a junk check blocks, or it repairs CI itself. */
 const wantsFacts = (pr: Pr) => isReady(pr) || (pr.state === "clean" && pr.mergeable === "MERGEABLE" && !pr.isInMergeQueue && (gate(pr) === "noise" || gate(pr) === "fail"));
 
-/** What a clean, green PR can do next, by repository. */
-export function nextStep(pr: Pr): { what: string; label?: string; verb?: string } {
-  if (pr.isDraft) return { what: "Можно открывать из драфта.", label: "📂 Из драфта", verb: "ready" };
-  if (pr.repo === NEURONET) return { what: "Можно в очередь.", label: "🚀 В очередь", verb: "queue" };
-  if (pr.repo === ATF) return gate(pr) === "approval" ? { what: "Нужен апрув CODEOWNER." } : { what: "Можно в очередь.", label: "🚀 В очередь", verb: "queue" };
-  if (pr.repo === AUTOMATIONS && /\[no auto-merge\]/i.test(pr.title)) return { what: "Можно вливать в main.", label: "🔀 Влить в main", verb: "merge" };
-  return { what: SELF_MERGING.has(pr.repo) ? "Вольётся сам." : "Вливай на GitHub." };
+/** How a PR gets into its base. null: it lands by itself, or by hand on GitHub (a release to main is a merge commit). */
+export function landing(pr: Pr): "queue" | "merge" | null {
+  if (pr.repo === ATF || (pr.repo === NEURONET && pr.baseRefName === "staging")) return "queue";
+  if (pr.repo === NEURONET || (SELF_MERGING.has(pr.repo) && !/\[no auto-merge\]/i.test(pr.title))) return null;
+  return "merge";
+}
+export const canLand = (pr: Pr) => isReady(pr) && !pr.isDraft && gate(pr) !== "approval";
+
+/** What is broken for a worker to fix. A worker starts only on his press. */
+export const stuck = (pr: Pr) => pr.paperclip || pr.isInMergeQueue || BUSY_STATES.has(pr.state) || pr.busy ? null
+  : pr.jobFailed ? "fix" : pr.mergeable === "CONFLICTING" ? "conflict" : gate(pr) === "fail" ? "ci" : null;
+
+/** What he can press on a PR. Every move is his: nothing lands or starts on its own. */
+export function moves(pr: Pr, waiting: boolean, ns: "u" | "pr"): Btn[] {
+  if (pr.isInMergeQueue) return [];
+  const b = (label: string, verb: string) => ({ label, data: `${ns}:${verb}:${ref(pr)}` });
+  const out: Btn[] = [];
+  if (pr.isDraft) out.push(b("📂 Из драфта", "ready"));
+  if (waiting) out.push(b("✖️ Не вливать", "unland"));
+  else if (landing(pr) && pr.mergeable !== "CONFLICTING") out.push(b("🚀 Merge when ready", "land"));
+  if (pr.state === "clean" && pr.mergeable === "MERGEABLE" && gate(pr) === "noise") out.push(b("⚡ Байпас", "bypass"));
+  if (stuck(pr)) out.push(b("🛠 Починить", "fix"));
+  return out;
 }
 
-/** Needs Facts only when the PR is ready, see isReady. */
+/** What a clean, green PR can do next, in words. */
+export function nextStep(pr: Pr) {
+  if (pr.isDraft) return "Можно открывать из драфта.";
+  if (gate(pr) === "approval") return "Нужен апрув CODEOWNER.";
+  const how = landing(pr);
+  return how === "queue" ? "Можно в очередь." : how === "merge" ? "Можно вливать." : SELF_MERGING.has(pr.repo) ? "Вольётся сам." : "Вливай на GitHub.";
+}
+
+/** Needs Facts only when the PR is ready, see isReady. A broken PR says nothing: it waits in the list for his 🛠. */
 export function decide(pr: Pr, facts?: Facts): Act[] {
-  if (pr.isInMergeQueue || BUSY_STATES.has(pr.state) || pr.busy) return [];
+  if (pr.isInMergeQueue || BUSY_STATES.has(pr.state) || pr.busy || pr.jobFailed) return [];
   if (pr.paperclip && !isReady(pr)) return []; // two fixers on one PR fight
-  if (pr.jobFailed) return [{ do: "worker", kind: "fix" }];
   // Every PR of his, xsolla/neuronet too: his standing request of 2026-11-06, made knowing its AGENTS.md rule.
   if (pr.state === "findings" || pr.state === "none" || pr.state === "stale") return [{ do: "reviews" }];
-  if (pr.mergeable === "CONFLICTING") return [{ do: "worker", kind: "conflict" }];
+  if (pr.mergeable === "CONFLICTING") return [];
   const why = gate(pr) === "noise" ? "Блокирует только XCR." : facts?.ciFix ? "Это починка CI/CD, а красный обязательный тест." : "";
   if (why && pr.state === "clean" && pr.mergeable === "MERGEABLE")
-    return [{ do: "card", kind: "bypass", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${why} Можно байпас.`, button: { label: "⚡ Байпас", data: `pr:bypass:${ref(pr)}` } }];
-  if (gate(pr) === "fail") return [{ do: "worker", kind: "ci" }];
+    return [{ do: "card", kind: "bypass", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${why} Можно байпас.`, buttons: [{ label: "⚡ Байпас", data: `pr:bypass:${ref(pr)}` }] }];
   if (!isReady(pr) || !facts) return []; // waiting for CI, or no facts: no card
-  const step = nextStep(pr);
   const warn = facts.sensitive ? "\n⚠️ Трогает чувствительное: посмотри глазами." : facts.needsHuman ? "\n⚠️ На PR метка needs-human." : "";
-  const text = `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${step.what}${warn}`;
-  return [{ do: "card", kind: "ready", text, ...(step.verb ? { button: { label: step.label!, data: `pr:${step.verb}:${ref(pr)}` } } : {}) }];
+  return [{ do: "card", kind: "ready", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${nextStep(pr)}${warn}`, buttons: moves(pr, false, "pr") }];
 }
 
 const REVIEW: Record<string, string> = {
@@ -96,26 +116,26 @@ export function bucket(pr: Pr): Bucket {
   return "work";
 }
 const SECTIONS: [Bucket, string][] = [["ready", "🟢 Готовы"], ["stuck", "🔴 Застряли"], ["work", "🟡 В работе"], ["queue", "🚀 В очереди"]];
-const line = (pr: Pr, title: number) => {
-  const tail = [`ревью: ${REVIEW[pr.state] ?? pr.state}`, `тесты ${ciIcon(pr)}`, pr.rounds ? `раунд ${pr.rounds}` : "", pr.mergeable === "CONFLICTING" ? "конфликт" : "", pr.isDraft ? "draft" : "", pr.paperclip ? "Paperclip" : ""].filter(Boolean).join(" · ");
+const line = (pr: Pr, title: number, waiting: boolean) => {
+  const tail = [`ревью: ${REVIEW[pr.state] ?? pr.state}`, `тесты ${ciIcon(pr)}`, pr.rounds ? `раунд ${pr.rounds}` : "", pr.mergeable === "CONFLICTING" ? "конфликт" : "", pr.isDraft ? "draft" : "", pr.paperclip ? "Paperclip" : "", waiting ? "🚀 вольётся, когда готов" : ""].filter(Boolean).join(" · ");
   return `${link(pr)}${title ? ` ${esc(short(pr.title, title))}` : ""}\n└ ${tail}`;
 };
 
 /** The PR list: one message, a link and a status per PR, buttons to open, restart and move on. */
-export function board(prs: Pr[], when: string): { text: string; rows: Btn[][]; key: string } {
+export function board(prs: Pr[], when: string, waiting: string[] = []): { text: string; rows: Btn[][]; key: string } {
   const render = (title: number) => {
     const parts = [`📋 <b>Мои PR: ${prs.length}</b>`];
     for (const [b, head] of SECTIONS) {
       const list = prs.filter((p) => bucket(p) === b);
-      if (list.length) parts.push(`<b>${head}</b>\n${list.map((p) => line(p, title)).join("\n")}`);
+      if (list.length) parts.push(`<b>${head}</b>\n${list.map((p) => line(p, title, waiting.includes(p.url))).join("\n")}`);
     }
     if (!prs.length) parts.push("Открытых PR нет.");
     return parts.join("\n\n");
   };
   const body = [render(46), render(0)].find((t) => t.length < 3900) ?? render(0).slice(0, 3900);
-  const rows: Btn[][] = prs.map((p) => {
-    const step = isReady(p) ? nextStep(p) : gate(p) === "noise" && p.state === "clean" ? { label: "⚡ Байпас", verb: "bypass" } : {};
-    return [{ label: `🌐 ${name(p)}`, url: p.url }, { label: "🔁 Ревью", data: `u:review:${ref(p)}` }, ...(step.verb ? [{ label: step.label!, data: `u:${step.verb}:${ref(p)}` }] : [])];
+  const rows: Btn[][] = prs.flatMap((p) => {
+    const m = moves(p, waiting.includes(p.url), "u");
+    return [[{ label: `🌐 ${name(p)}`, url: p.url }, { label: "🔁 Ревью", data: `u:review:${ref(p)}` }], ...(m.length ? [m] : [])];
   });
   rows.push([{ label: "🔄 Обновить", data: "u:refresh" }, { label: "🎛 Пульт", data: "u:panel" }]);
   return { text: `${body}\n\n<i>Обновлено ${when}</i>`, rows, key: body + JSON.stringify(rows) };
@@ -125,8 +145,8 @@ export type TickDeps = {
   paperclip: string;
   sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
   seen: Record<string, string[]>;            // url -> `${kind}@${head}` already done, one per PR head
-  card: (text: string, url: string, button?: Btn) => Promise<unknown>;
-  worker: (pr: Pr, kind: string) => Promise<unknown>;
+  card: (text: string, url: string, buttons?: Btn[]) => Promise<unknown>;
+  waiting?: string[];                        // PRs he pressed 🚀 on: they land by themselves, no clean card
   board?: (prs: Pr[]) => Promise<unknown>;
   log: (...a: unknown[]) => void;
 };
@@ -181,12 +201,11 @@ export async function tick(d: TickDeps) {
     d.seen[pr.url] = (d.seen[pr.url] ?? []).filter((k) => k.endsWith(`@${pr.head}`));
     const f = wantsFacts(pr) ? await facts(pr, d) : undefined;
     for (const a of decide(pr, f)) {
-      const key = `${a.do === "card" ? a.kind : a.do === "worker" ? `worker-${a.kind}` : a.do}@${pr.head}`;
-      if (d.seen[pr.url]!.includes(key)) continue;
+      const key = `${a.do === "card" ? a.kind : a.do}@${pr.head}`;
+      if (d.seen[pr.url]!.includes(key) || (a.do === "card" && d.waiting?.includes(pr.url))) continue;
       d.seen[pr.url]!.push(key);
-      if (a.do === "card") await d.card(a.text, pr.url, a.button);
-      else if (a.do === "reviews") await reviewsOne(d.paperclip, pr.url);
-      else await d.worker(pr, a.kind);
+      if (a.do === "card") await d.card(a.text, pr.url, a.buttons);
+      else await reviewsOne(d.paperclip, pr.url);
     }
   }
   const open = new Set(prs.map((p) => p.url));

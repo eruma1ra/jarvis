@@ -22,7 +22,7 @@ const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToo
 export function sessions(d: SessionDeps) {
   const live = new Map<string, Live>();
   const say = (rec: Rec, text: string) => d.tg.send(rec.thread, text, undefined, { md: true }).catch((e) => d.log("send", rec.title, String(e)));
-  const brief = (rec: Rec) => readFileSync(join(d.briefDir, rec.brief ?? (rec.kind === "coordinator" ? "coordinator.md" : "worker.md")), "utf8");
+  const brief = (rec: Rec) => [rec.brief ?? (rec.kind === "coordinator" ? "coordinator.md" : "worker.md"), "control.md"].map((f) => readFileSync(join(d.briefDir, f), "utf8")).join("\n");
 
   function options(rec: Rec, l: Live): Options {
     return {
@@ -117,17 +117,26 @@ export function sessions(d: SessionDeps) {
     typing(rec, l, true);
   }
 
+  function abort(key: string, l: Live) {
+    l.aborted = true; l.ended = true; l.queue = [];
+    typing(d.recs()[key]!, l, false);
+    clearTimeout(l.idle);
+    l.ac.abort();
+    l.wake?.();
+    live.delete(key);
+  }
+
+  /** Stop one session now, by his press. Its id stays: his next message resumes it. */
+  function stop(rec: Rec) {
+    const l = live.get(rec.key);
+    if (l) abort(rec.key, l);
+    rec.busy = false; d.save();
+  }
+
   /** Stop every running session now. Returns the keys that were mid-work; their ids stay for resume. */
   async function abortAll() {
     const busy = Object.values(d.recs()).filter((r) => r.busy).map((r) => r.key);
-    for (const [key, l] of live) {
-      l.aborted = true; l.ended = true; l.queue = [];
-      typing(d.recs()[key]!, l, false);
-      clearTimeout(l.idle);
-      l.ac.abort();
-      l.wake?.();
-    }
-    live.clear();
+    for (const [key, l] of live) abort(key, l);
     await d.cards.cancel((c) => !c.desktop);
     for (const k of busy) d.recs()[k]!.busy = false;
     d.save();
@@ -147,6 +156,6 @@ export function sessions(d: SessionDeps) {
     return `работает ${min} мин${l?.tool ? `, ${l.tool}` : ""}`;
   };
 
-  return { send, abortAll, finish, status, running: () => live.size };
+  return { send, stop, abortAll, finish, status, running: () => live.size };
 }
 export type Sessions = ReturnType<typeof sessions>;

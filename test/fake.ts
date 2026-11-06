@@ -6,7 +6,7 @@ import { createApp, newState, type AppDeps } from "../src/app";
 import { telegram } from "../src/tg";
 
 export const OWNER = 7, GROUP = -100, STRANGER = 9;
-export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6 };
+export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6, infra: 7, models: 8, tickets: 9, sre: 10 };
 
 export function fakeTelegram() {
   const calls: { method: string; p: any }[] = [];
@@ -67,13 +67,15 @@ export function fakeQuery(turn: (text: string, options: any) => AsyncGenerator<a
 
 export const result = (text: string) => ({ type: "result", subtype: "success", result: text });
 
-export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; state?: any; alerts?: AppDeps["alerts"]; tickets?: AppDeps["tickets"]; ping?: AppDeps["ping"] } = {}) {
+export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; state?: any; alerts?: AppDeps["alerts"]; tickets?: AppDeps["tickets"]; ping?: AppDeps["ping"]; papercuts?: AppDeps["papercuts"] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "jarvis-"));
   mkdirSync(join(dir, "Job/neuronet"), { recursive: true });
   mkdirSync(join(dir, "brief"));
   writeFileSync(join(dir, "brief/coordinator.md"), "c");
   writeFileSync(join(dir, "brief/worker.md"), "w");
   writeFileSync(join(dir, "brief/factory.md"), "причину");
+  writeFileSync(join(dir, "brief/control.md"), "контроль");
+  for (const f of ["infra", "models", "tickets", "sre"]) writeFileSync(join(dir, `brief/${f}.md`), f);
   const tgFake = fakeTelegram(), pc = fakePaperclip(o.prs);
   const tg = telegram("TOKEN", () => GROUP, tgFake.base, () => Promise.resolve());
   const q = fakeQuery(o.turn ?? (async function* (t) { yield result(`эхо: ${t}`); }));
@@ -85,8 +87,8 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
     jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {},
     sh: o.sh ?? (async (c) => { shCalls.push(c); return { code: 0, out: c.includes("agents") ? "[]" : "" }; }),
     crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
-    away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.ping ? { ping: o.ping } : {}),
+    away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.ping ? { ping: o.ping } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}),
   });
   const settle = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(5); await app.idle(); };
-  return { app, tg: tgFake, pc, q, state, cronCalls, shCalls, settle, stop() { tgFake.stop(); pc.stop(); } };
+  return { app, tg: tgFake, pc, q, state, cronCalls, shCalls, settle, jobDir: join(dir, "Job"), stop() { tgFake.stop(); pc.stop(); } };
 }

@@ -18,6 +18,10 @@ tail -f logs/jarvis.log
 
 `/status`, `/prs`, `/jira`, `/agents`, `/off`, `/on`, `/away`. В темах просто пиши. Новая тема = новая сессия.
 
+## Копии
+
+`eruma1ra/jarvis`, `eruma1ra/claude-hooks`, `eruma1ra/claude-skills`: приватные репозитории, пушатся на старте сессии из `~/.claude/scripts/sync-to-codex.sh`. Jarvis пушит только коммиты, хуки и скиллы коммитятся сами. Проверка на секреты перед пушем.
+
 ## Рабочие Codex
 
 Рабочий Jarvis запускает `codex-work.sh <worktree> "<задача>"` фоном. Codex только правит файлы: песочница, без сети и MCP. Рабочий читает diff и коммитит сам. `/off` их останавливает. Логин только личный: проверка в `control/codex-login.sh` Paperclip.

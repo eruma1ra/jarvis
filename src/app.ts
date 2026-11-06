@@ -141,7 +141,8 @@ export function createApp(d: AppDeps) {
   async function onUpdate(u: any) {
     if (u.callback_query) return onPress(u.callback_query);
     const m = u.message;
-    if (!m || !allowed(cfg, m.from, m.chat)) return;
+    if (!m) return;
+    if (!allowed(cfg, m.from, m.chat)) return void log("drop", `from ${m.from?.id} chat ${m.chat?.id}`);
     const cmd = COMMAND.exec(m.text ?? "");
     if (cmd) return onCommand(cmd[1]!, m.is_topic_message ? m.message_thread_id : undefined);
     return route(m);

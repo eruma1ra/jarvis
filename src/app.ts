@@ -27,7 +27,7 @@ export type AppDeps = {
   log: (...a: unknown[]) => void;
 };
 
-const CODEX_MARK = "jarvis-codex"; // in the command line of every Codex worker: codex-work.sh keeps its output under this folder
+const CODEX_MARK = "cache/jarvis-codex/out"; // the -o path in the command line of every Codex worker
 const COMMAND = /^\/(on|off|status|away|review|prs|menu|start)(?:@\w+)?(?:\s+(\S+))?\s*$/;
 const WORDS: Record<string, string> = { "📋 pr": "prs", pr: "prs", prs: "prs", "пр": "prs", "пиары": "prs", "🎛 пульт": "status", "пульт": "status" };
 const clock = () => new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Vladivostok" });

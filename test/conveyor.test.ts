@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { board, bucket, decide, tick, type Pr } from "../src/conveyor";
+import { board, bucket, decide, gateOf, tick, type Pr } from "../src/conveyor";
 
 const pr = (o: Partial<Pr> = {}): Pr => ({
   url: "https://github.com/xsolla/ai-task-factory/pull/1", repo: "xsolla/ai-task-factory", number: 1, title: "t", isDraft: false,
@@ -36,8 +36,8 @@ test("decide table: quiet unless a PR is ready or needs him", () => {
     [{ ...NN }, { ...facts, sensitive: true }, [QUEUE]],
     [{ ...NN }, { ...facts, needsHuman: true }, [QUEUE]],
     [{ ...NN, isDraft: true }, facts, ["card:ready:📂 Из драфта"]],
-    [{}, facts, ["card:ready"]],
-    [{ reviewDecision: "APPROVED" }, facts, [QUEUE]],
+    [{ gate: "approval" }, facts, ["card:ready"]],
+    [{ repo: "xsolla/ai-task-factory", gate: "pass" }, facts, [QUEUE]],
     [{ repo: "xsolla/neuronet-automations" }, facts, ["card:ready"]],
     [{ repo: "xsolla/neuronet-automations", title: "[no auto-merge] x" }, facts, ["card:ready:🔀 Влить в main"]],
     [{ repo: "xsolla/mini-apps" }, facts, ["card:ready"]],
@@ -50,6 +50,37 @@ test("decide table: quiet unless a PR is ready or needs him", () => {
     [{ rounds: 6, ...NN }, facts, [QUEUE]],
   ];
   for (const [o, f, want] of table) expect([o, kinds(pr(o), f)]).toEqual([o, want]);
+});
+
+test("gate: only required and security checks count", () => {
+  const c = (name: string, bucket: string) => ({ name, bucket });
+  const table: [ReturnType<typeof c>[], string[], string][] = [
+    [[c("lint", "pass"), c("Aikido scan (advisory)", "fail")], ["lint"], "pass"],
+    [[c("lint", "pass"), c("xcr/merge-gate", "fail")], ["lint"], "pass"],
+    [[c("lint", "pass"), c("xcr/merge-gate", "fail")], ["lint", "xcr/merge-gate"], "noise"],
+    [[c("lint", "pending"), c("xcr/merge-gate", "fail")], ["lint", "xcr/merge-gate"], "pending"],
+    [[c("lint", "fail")], ["lint"], "fail"],
+    [[c("lint", "pending"), c("Aikido", "fail")], ["lint"], "pending"],
+    [[c("lint", "pass"), c("Wiz SAST Scanner", "fail")], ["lint"], "fail"],
+    [[c("lint", "pass"), c("Wiz SAST Scanner", "pending")], ["lint"], "pending"],
+    [[c("Secret scan", "pass"), c("Code WorkType review", "fail")], ["Secret scan", "Code WorkType review"], "approval"],
+    [[c("Runtime unit", "fail"), c("Code WorkType review", "fail")], ["Runtime unit", "Code WorkType review"], "fail"],
+    [[c("Type-check (pnpm build)", "pass"), c("All PR checks green", "skipping")], ["Type-check (pnpm build)", "All PR checks green"], "pass"],
+    [[c("optional", "fail")], [], "pass"],
+  ];
+  for (const [all, req, want] of table) expect([all, gateOf(all, req.map((n) => c(n, ""))).gate]).toEqual([all, want]);
+});
+
+test("gate drives the decision: approval is a card not a worker, junk and CI repairs offer a bypass", () => {
+  const atf = { ci: "FAILURE", gate: "approval" as const };
+  expect(kinds(pr(atf), facts)).toEqual(["card:ready"]);
+  expect((decide(pr(atf), facts)[0] as any).text).toContain("апрув CODEOWNER");
+  expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "pass" }), facts)).toEqual([QUEUE]);
+  expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "noise" }), facts)).toEqual(["card:bypass:⚡ Байпас"]);
+  expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "fail" }), { ...facts, ciFix: true })).toEqual(["card:bypass:⚡ Байпас"]);
+  expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "fail" }), facts)).toEqual(["worker:ci"]);
+  expect(kinds(pr({ ...NN, ci: "PENDING", gate: "pending" }), facts)).toEqual([]);
+  expect(bucket(pr(atf))).toBe("ready");
 });
 
 test("the sensitive warning reaches the card text, titles are escaped", () => {
@@ -72,6 +103,7 @@ test("board: link and status per PR, open and restart buttons, the next step on 
   const a = board(prs, "12:00"), b = board(prs, "12:05");
   expect(a.text).toContain(`<a href="https://github.com/xsolla/neuronet/pull/7">neuronet#7</a>`);
   expect(a.text).toContain("ревью: есть замечания");
+  expect(a.text).toContain("тесты 🟢");
   expect(a.text.indexOf("Готовы")).toBeLessThan(a.text.indexOf("В работе"));
   expect(a.rows[0]!.map((x) => x.label)).toEqual(["🌐 neuronet#7", "🔁 Ревью", "🚀 В очереди".replace("В очереди", "В очередь")]);
   expect(a.rows[0]![0]!.url).toBe("https://github.com/xsolla/neuronet/pull/7");
@@ -94,7 +126,7 @@ test("tick: one action per head, a new head resets, no chatter at all, the list 
   const cards: string[] = [], boards: number[] = [];
   const d = {
     paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, log() {},
-    sh: async () => ({ code: 0, out: "{}" }),
+    sh: async () => ({ code: 0, out: "x" }),
     card: async (t: string) => cards.push(t), worker: async () => {},
     board: async (p: Pr[]) => boards.push(p.length),
   };

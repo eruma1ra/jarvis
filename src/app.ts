@@ -97,7 +97,7 @@ export function createApp(d: AppDeps) {
     const away = d.away.get();
     const out = ["🎛 <b>Пульт Jarvis</b>", state.off ? "🔴 Всё выключено" : "🟢 Всё работает", `✈️ Away: ${away ? "вкл, вопросы из Desktop идут сюда" : "выкл"}`];
     try {
-      const { prs, conveyorOn } = await openPrs(d.paperclip);
+      const { prs, conveyorOn } = await openPrs(d.paperclip, d.sh);
       const n = (b: string) => prs.filter((p) => bucket(p) === b).length;
       out.push(`📋 PR: 🟢 ${n("ready")} · 🟡 ${n("work")} · 🔴 ${n("stuck")} · 🚀 ${n("queue")}`, `🏭 Paperclip: ${conveyorOn ? "работает" : "на паузе"}`);
     } catch (e) { out.push(`🏭 Paperclip не отвечает: ${esc(String(e).slice(0, 100))}`); }
@@ -111,7 +111,7 @@ export function createApp(d: AppDeps) {
   }
   const status = async () => (await panel()).text.replace(/<[^>]+>/g, "");
 
-  const listBoard = async () => board((await openPrs(d.paperclip)).prs, clock());
+  const listBoard = async () => board((await openPrs(d.paperclip, d.sh)).prs, clock());
 
   /** The pinned list in topic PR, rewritten in place: no notification, always current. */
   async function liveBoard(prs: Pr[]) {
@@ -128,12 +128,17 @@ export function createApp(d: AppDeps) {
   /** One door for every PR button. A stale card cannot act: the PR must still be ready. */
   async function act(verb: string, url: string) {
     if (verb === "review") { const r = await reviewsOne(d.paperclip, url); return r.ok ? "🔁 Ревью запущено" : `Не запустилось: ${r.status}`; }
-    const pr = (await openPrs(d.paperclip)).prs.find((p) => p.url === url);
+    const pr = (await openPrs(d.paperclip, d.sh)).prs.find((p) => p.url === url);
     if (!pr) return "PR уже закрыт";
     if (verb === "ready") {
       const r = await d.sh(["gh", "pr", "ready", url]);
       delete state.seen[url]; save();
       return r.code === 0 ? "📂 Открыт из драфта" : `Не открылся: ${r.out.slice(0, 150)}`;
+    }
+    if (verb === "bypass") {
+      if (pr.state !== "clean" || pr.mergeable !== "MERGEABLE") return `Пока нельзя: ${phase(pr)}`;
+      const r = await d.sh(["gh", "pr", "merge", url, "--admin", "--squash", "--match-head-commit", pr.head]);
+      return r.code === 0 ? "⚡ Влит байпасом" : `Не влился: ${r.out.slice(0, 150)}`;
     }
     if (!isReady(pr)) return `Пока нельзя: ${phase(pr)}`;
     if (verb === "merge") {

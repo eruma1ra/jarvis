@@ -226,7 +226,7 @@ test("list buttons: restart from the list, a stale queue press is refused, refre
   await h.app.onUpdate(h.tg.press("u:refresh"));
   await h.settle();
   expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/1"]}`]);
-  expect(h.shCalls).toEqual([]);
+  expect(h.shCalls.filter((c) => !c.includes("checks"))).toEqual([]);
   const toasts = h.tg.calls.filter((c) => c.method === "answerCallbackQuery").map((c) => c.p.text);
   expect(toasts[0]).toContain("Ревью запущено");
   expect(toasts[1]).toContain("Пока нельзя");

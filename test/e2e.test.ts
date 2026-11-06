@@ -255,6 +255,7 @@ test("list to card and back: a press opens the PR, an action stays on it, the ti
   const edits = () => h.tg.calls.filter((c) => c.method === "editMessageText").map((c) => c.p.text as string);
   await h.app.onUpdate(h.tg.press("u:open:xsolla/neuronet#1"));
   expect(edits().at(-1)).toContain("Ревью: идёт");
+  expect(JSON.stringify(h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p.reply_markup)).toContain(`"style":"success"`);
   await h.app.onUpdate(h.tg.press("u:land:xsolla/neuronet#1"));
   expect(edits().at(-1)).toContain("Вольётся сам");
   const n = edits().length;
@@ -332,6 +333,24 @@ test("agents: nothing starts alone, a press starts one in its topic, all at once
   await h.app.onUpdate(h.tg.press("a:go:infra"));
   await h.settle();
   expect(h.tg.sent(topics.infra).length).toBe(before);
+});
+
+test("agents: ⏹ stops a running agent, its panel row goes back to ▶️, its next message resumes it", async () => {
+  let hang = true;
+  h = harness({ turn: async function* (t) { if (hang) await new Promise(() => {}); yield result(`эхо: ${t}`); } });
+  await h.app.onUpdate(h.tg.press("a:go:models"));
+  await h.settle();
+  const rec = h.state.sessions[String(topics.models)];
+  expect(rec.busy).toBe(true);
+  await h.app.onUpdate(h.tg.press("a:stop:models"));
+  await h.settle();
+  expect(rec.busy).toBe(false);
+  const panel = h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p;
+  expect(JSON.stringify(panel.reply_markup)).toContain("▶️ Модели");
+  hang = false;
+  await h.app.onUpdate(h.tg.text("дальше", topic(topics.models)));
+  await h.settle();
+  expect(h.tg.sent(topics.models).at(-1)).toContain("дальше");
 });
 
 test("papercuts: a daily card, the Инфра agent starts only on the press", async () => {

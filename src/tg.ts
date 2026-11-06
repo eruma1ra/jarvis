@@ -1,5 +1,5 @@
 // Telegram Bot API over fetch. Errors never carry the token.
-export type Button = { label: string; data?: string; url?: string };
+export type Button = { label: string; data?: string; url?: string; style?: string };
 export const KEYBOARD = { keyboard: [[{ text: "📋 PR" }, { text: "🤖 Агенты" }, { text: "🎛 Пульт" }]], is_persistent: true, resize_keyboard: true };
 export type Tg = ReturnType<typeof telegram>;
 
@@ -58,7 +58,7 @@ export function chunks(text: string, max = 4000): string[] {
 }
 
 export const markup = (rows: Button[][]) => ({
-  inline_keyboard: rows.map((r) => r.map((b) => (b.url ? { text: b.label, url: b.url } : { text: b.label, callback_data: b.data }))),
+  inline_keyboard: rows.map((r) => r.map((b) => ({ text: b.label, ...(b.style ? { style: b.style } : {}), ...(b.url ? { url: b.url } : { callback_data: b.data }) }))),
 });
 
 export function telegram(token: string, chat: () => number, base = "https://api.telegram.org", wait = (ms: number) => Bun.sleep(ms)) {

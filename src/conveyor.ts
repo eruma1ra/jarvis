@@ -13,7 +13,7 @@ export type Facts = { sensitive: boolean; needsHuman: boolean; ciFix?: boolean }
 /** pass: can merge. approval: only an owner's approval is missing. noise: only a junk check blocks. */
 export type Gate = "pass" | "pending" | "fail" | "approval" | "noise";
 export type Check = { name: string; bucket: string };
-export type Btn = { label: string; data?: string; url?: string };
+export type Btn = { label: string; data?: string; url?: string; style?: "success" | "danger" | "primary" };
 export type Act = { do: "reviews" } | { do: "card"; kind: string; text: string; buttons?: Btn[] };
 
 const BUSY_STATES = new Set(["running", "fixing", "queued", "fixq"]);
@@ -66,13 +66,13 @@ export const stuck = (pr: Pr) => pr.paperclip || pr.isInMergeQueue || BUSY_STATE
 /** What he can press on a PR. Every move is his: nothing lands or starts on its own. */
 export function moves(pr: Pr, waiting: boolean, ns: "u" | "pr"): Btn[] {
   if (pr.isInMergeQueue) return [];
-  const b = (label: string, verb: string) => ({ label, data: `${ns}:${verb}:${ref(pr)}` });
+  const b = (label: string, verb: string, style?: Btn["style"]) => ({ label, data: `${ns}:${verb}:${ref(pr)}`, ...(style ? { style } : {}) });
   const out: Btn[] = [];
-  if (pr.isDraft) out.push(b("📂 Из драфта", "ready"));
+  if (pr.isDraft) out.push(b("📂 Из драфта", "ready", "primary"));
   if (waiting) out.push(b("✖️ Не вливать", "unland"));
-  else if (landing(pr) && pr.mergeable !== "CONFLICTING") out.push(b("🚀 Merge when ready", "land"));
-  if (pr.state === "clean" && pr.mergeable === "MERGEABLE" && gate(pr) === "noise") out.push(b("⚡ Байпас", "bypass"));
-  if (stuck(pr)) out.push(b("🛠 Починить", "fix"));
+  else if (landing(pr) && pr.mergeable !== "CONFLICTING") out.push(b("🚀 Merge when ready", "land", "success"));
+  if (pr.state === "clean" && pr.mergeable === "MERGEABLE" && gate(pr) === "noise") out.push(b("⚡ Байпас", "bypass", "danger"));
+  if (stuck(pr)) out.push(b("🛠 Починить", "fix", "danger"));
   return out;
 }
 
@@ -116,13 +116,13 @@ export function bucket(pr: Pr): Bucket {
   return "work";
 }
 const ORDER: Bucket[] = ["ready", "stuck", "work", "queue"];
-const BADGE: Record<Bucket, string> = { ready: "🟢", stuck: "🔴", work: "🟡", queue: "🚀" };
+const BADGE: Record<Bucket, string> = { ready: "🟢", stuck: "🔴", work: "🔵", queue: "🟡" };
 
 /** The PR list: one button per PR with its number and title. Status and moves live on the PR's own card. */
 export function board(prs: Pr[], when: string, waiting: string[] = []): { text: string; rows: Btn[][]; key: string } {
   const count = (b: Bucket) => prs.filter((p) => bucket(p) === b).length;
   const head = prs.length
-    ? `📋 <b>Мои PR: ${prs.length}</b>\n${ORDER.map((b) => `${BADGE[b]} ${count(b)}`).join(" · ")}\n\n🟢 готов · 🔴 застрял · 🟡 в работе · 🚀 в очереди\n📂 драфт · ⏳ вольётся сам\n\nНажми на PR: там статус и кнопки.`
+    ? `📋 <b>Мои PR: ${prs.length}</b>\n${ORDER.map((b) => `${BADGE[b]} ${count(b)}`).join(" · ")}\n\n🟢 готов · 🔴 застрял · 🔵 в работе · 🟡 в очереди\n📂 драфт · ⏳ вольётся сам\n\nНажми на PR: там статус и кнопки.`
     : "📋 <b>Мои PR: 0</b>\nОткрытых PR нет.";
   const rows: Btn[][] = ORDER.flatMap((b) => prs.filter((p) => bucket(p) === b)).map((p) =>
     [{ label: `${BADGE[bucket(p)]}${p.isDraft ? "📂" : ""}${waiting.includes(p.url) ? "⏳" : ""} ${name(p)} ${short(p.title, 48)}`, data: `u:open:${ref(p)}` }]);

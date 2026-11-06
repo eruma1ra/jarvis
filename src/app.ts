@@ -129,7 +129,7 @@ export function createApp(d: AppDeps) {
     try {
       const { prs, conveyorOn } = await openPrs(d.paperclip, d.sh);
       const n = (b: string) => prs.filter((p) => bucket(p) === b).length;
-      out.push(`📋 PR: 🟢 ${n("ready")} · 🟡 ${n("work")} · 🔴 ${n("stuck")} · 🚀 ${n("queue")}`, `🏭 Paperclip: ${conveyorOn ? "работает" : "на паузе"}`);
+      out.push(`📋 PR: 🟢 ${n("ready")} · 🔵 ${n("work")} · 🔴 ${n("stuck")} · 🟡 ${n("queue")}`, `🏭 Paperclip: ${conveyorOn ? "работает" : "на паузе"}`);
     } catch (e) { out.push(`🏭 Paperclip не отвечает: ${esc(String(e).slice(0, 100))}`); }
     if ((await d.sh(["pgrep", "-f", CODEX_MARK])).code === 0) out.push("🤖 Рабочие Codex заняты");
     out.push((await d.sh(["curl", "-sf", "-m", "2", MEMORY_HEALTH])).code === 0 ? "🧠 Память: работает" : "🧠 Память не отвечает");

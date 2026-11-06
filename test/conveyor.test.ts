@@ -105,7 +105,7 @@ test("board: one button per PR with its number and title, a key without the cloc
   const prs = [pr({ number: 8, state: "findings", url: "https://github.com/xsolla/ai-task-factory/pull/8", title: "чинит", isDraft: true }), pr({ ...NN, number: 7, url: "https://github.com/xsolla/neuronet/pull/7", title: "готов" })];
   const a = board(prs, "12:00", ["https://github.com/xsolla/neuronet/pull/7"]), b = board(prs, "12:05", ["https://github.com/xsolla/neuronet/pull/7"]);
   expect(a.text).toContain("Мои PR: 2");
-  expect(a.rows.map((r) => r[0]!.label)).toEqual(["🟢⏳ neuronet#7 готов", "🟡📂 ai-task-factory#8 чинит", "🔄 Обновить"]);
+  expect(a.rows.map((r) => r[0]!.label)).toEqual(["🟢⏳ neuronet#7 готов", "🔵📂 ai-task-factory#8 чинит", "🔄 Обновить"]);
   expect(a.rows[0]![0]!.data).toBe("u:open:xsolla/neuronet#7");
   expect(new TextEncoder().encode(board([pr({ repo: "xsolla/neuronet-automations", number: 16024 })], "x").rows[0]![0]!.data!).length).toBeLessThan(64);
   expect(a.key).toBe(b.key);

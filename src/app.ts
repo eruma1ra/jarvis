@@ -28,6 +28,7 @@ export type AppDeps = {
 };
 
 const CODEX_MARK = "cache/jarvis-codex/out"; // the -o path in the command line of every Codex worker
+const MEMORY_HEALTH = "http://127.0.0.1:9077/health"; // local Hindsight, LaunchAgent local.hindsight
 const COMMAND = /^\/(on|off|status|away|review|prs|menu|start)(?:@\w+)?(?:\s+(\S+))?\s*$/;
 const WORDS: Record<string, string> = { "📋 pr": "prs", pr: "prs", prs: "prs", "пр": "prs", "пиары": "prs", "🎛 пульт": "status", "пульт": "status" };
 const clock = () => new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Vladivostok" });
@@ -126,6 +127,7 @@ export function createApp(d: AppDeps) {
       out.push(`📋 PR: 🟢 ${n("ready")} · 🟡 ${n("work")} · 🔴 ${n("stuck")} · 🚀 ${n("queue")}`, `🏭 Paperclip: ${conveyorOn ? "работает" : "на паузе"}`);
     } catch (e) { out.push(`🏭 Paperclip не отвечает: ${esc(String(e).slice(0, 100))}`); }
     if ((await d.sh(["pgrep", "-f", CODEX_MARK])).code === 0) out.push("🤖 Рабочие Codex заняты");
+    out.push((await d.sh(["curl", "-sf", "-m", "2", MEMORY_HEALTH])).code === 0 ? "🧠 Память: работает" : "🧠 Память не отвечает");
     const live = Object.values(state.sessions).filter((x) => !x.closed).map((r) => `▫️ ${esc(r.title)}: ${esc(sessions.status(r))}`);
     if (live.length) out.push("", "<b>Сессии</b>", ...live);
     return { text: out.join("\n"), rows: [

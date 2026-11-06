@@ -54,7 +54,7 @@ test("a fixed topic answers in itself", async () => {
   expect(h.tg.sent(topics.work)).toEqual([]);
 });
 
-test("AskUserQuestion: card in the topic, press answers, the card shows the choice", async () => {
+test("AskUserQuestion: the card waits in Вопросы with the session's name and a way back, a press answers, the card shows the choice", async () => {
   const seen: any[] = [];
   h = harness({ turn: async function* (_t, o) {
     const input = { questions: [{ question: "Какой?", options: [{ label: "A" }, { label: "B" }] }] };
@@ -64,7 +64,9 @@ test("AskUserQuestion: card in the topic, press answers, the card shows the choi
   await h.app.onUpdate(h.tg.text("спроси", topic(topics.work)));
   await h.settle();
   const b = h.tg.buttons();
-  expect(b.map((x) => x.text)).toEqual(["A", "B"]);
+  expect(b.map((x) => x.text)).toEqual(["A", "B", "💬 Тема"]);
+  expect(h.tg.sent(topics.questions).at(-1)).toContain("Работа");
+  expect(h.tg.sent(topics.work).length).toBe(0);
   expect(new TextEncoder().encode(b[0].callback_data).length).toBeLessThan(64);
   await h.app.onUpdate(h.tg.press(b[1].callback_data));
   await h.settle();
@@ -84,7 +86,7 @@ test("a text reply answers the waiting question", async () => {
   } });
   await h.app.onUpdate(h.tg.text("спроси", topic(topics.work)));
   await h.settle();
-  await h.app.onUpdate(h.tg.text("свой вариант", topic(topics.work)));
+  await h.app.onUpdate(h.tg.text("свой вариант", topic(topics.questions)));
   await h.settle();
   expect(seen[0].updatedInput.answers).toEqual({ "Что?": "свой вариант" });
   expect(h.q.started.length).toBe(1);
@@ -102,10 +104,10 @@ test("guard: denies, and a send in his name waits for the press", async () => {
   await h.app.onUpdate(h.tg.text("шли", topic(topics.work)));
   await h.settle();
   expect(seen[0].hookSpecificOutput.permissionDecision).toBe("deny");
-  expect(h.tg.sent(topics.work).at(-1)).toContain("Куда: C1");
-  expect(h.tg.sent(topics.work).at(-1)).toContain("текст");
+  expect(h.tg.sent(topics.questions).at(-1)).toContain("Куда: C1");
+  expect(h.tg.sent(topics.questions).at(-1)).toContain("текст");
   const b = h.tg.buttons();
-  expect(b.map((x) => x.text)).toEqual(["✅ Разрешить", "⛔ Запретить"]);
+  expect(b.map((x) => x.text)).toEqual(["✅ Разрешить", "⛔ Запретить", "💬 Тема"]);
   await h.app.onUpdate(h.tg.press(b[1].callback_data));
   await h.settle();
   expect(seen[1].hookSpecificOutput.permissionDecision).toBe("deny");
@@ -242,7 +244,7 @@ test("list buttons: restart from the list, 🚀 on an unready PR waits instead o
 test("a ready PR goes to the queue only on the press, and merges with the head pinned", async () => {
   const q = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", baseRefName: "staging", state: "clean", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
   const m = { ...q, url: "https://github.com/xsolla/neuronet-automations/pull/2", repo: "xsolla/neuronet-automations", number: 2, title: "[no auto-merge] t" };
-  h = harness({ prs: [q, m], sh: async (c) => ({ code: 0, out: c.includes("checks") ? "[]" : "PR_ID\n" }) });
+  h = harness({ prs: [q, m], sh: async (c) => ({ code: 0, out: c.includes("checks") ? "[]" : c.includes("labels,files") ? `{"labels":[],"files":[]}` : "PR_ID\n" }) });
   await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet#1"));
   await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet-automations#2"));
   await h.settle();
@@ -358,11 +360,14 @@ test("agents: ⏹ stops a running agent, its panel row goes back to ▶️, its 
 });
 
 test("papercuts: a daily card, the Инфра agent starts only on the press", async () => {
-  h = harness({ papercuts: () => true } as any);
-  await h.app.papercutsOnce();
+  h = harness({ papercuts: () => ["papercuts: 3 строк", "скиллы длиннее 300 строк: arena"] } as any);
+  const day = new Date("2026-11-06T04:00:00Z");
+  await h.app.papercutsOnce(day);
+  await h.app.papercutsOnce(day);
   await h.settle();
   expect(h.q.started.length).toBe(0);
-  expect(h.tg.sent(topics.infra).at(-1)).toContain("papercuts");
+  expect(h.tg.sent(topics.infra).length).toBe(1);
+  expect(h.tg.sent(topics.infra).at(-1)).toContain("arena");
 });
 
 test("Основной is a plain chat with Jarvis: the answer comes here, in the folder of the service", async () => {
@@ -427,8 +432,8 @@ test("a hook's ask becomes his card: allowed only on ✅, the command and reason
   } });
   await h.app.onUpdate(h.tg.text("закрой", topic(topics.work)));
   await h.settle();
-  expect(h.tg.sent(topics.work).at(-1)).toContain("Скрипт переводит статус");
-  expect(h.tg.sent(topics.work).at(-1)).toContain("jira-done.sh IEO-1 x");
+  expect(h.tg.sent(topics.questions).at(-1)).toContain("Скрипт переводит статус");
+  expect(h.tg.sent(topics.questions).at(-1)).toContain("jira-done.sh IEO-1 x");
   await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
   await h.settle();
   await h.app.onUpdate(h.tg.press(h.tg.buttons()[1].callback_data));
@@ -655,7 +660,7 @@ test("/off in flight: the landing stops at the next step and the wish of a later
   h = harness({ prs: [a, b], state: { whenReady: { [a.url]: 1, [b.url]: 2 } }, sh: async (c) => {
     calls.push(c);
     if (c.includes(".id")) h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
-    return { code: c.includes("checks") ? 1 : 0, out: c.includes("checks") ? "[]" : "PR_ID" };
+    return { code: c.includes("checks") ? 1 : 0, out: c.includes("checks") ? "[]" : c.includes("labels,files") ? `{"labels":[],"files":[]}` : "PR_ID" };
   } });
   await h.app.tickOnce();
   expect(calls.some((c) => c.includes("graphql"))).toBe(false);
@@ -975,4 +980,43 @@ test("boot: his last word on the switch wins, and a background wake shows as wor
   await h.app.boot();
   await h.settle();
   expect(h.state.off).not.toBeNull();
+});
+
+test("what touches deploy asks first, once: the wish drops, a question comes with the head, and the press lands it", async () => {
+  const q = { ...clean, ci: "SUCCESS", head: "sens123" };
+  const calls: string[][] = [];
+  h = harness({ prs: [q], state: { whenReady: { [q.url]: "staging" } }, sh: async (c) => { calls.push(c); return { code: c.includes("checks") ? 1 : 0, out: c.includes("checks") ? "[]" : c.includes("labels,files") ? `{"labels":[],"files":[{"path":".deploy/x.json"}]}` : "PR_ID" }; } });
+  await h.app.tickOnce();
+  expect(calls.some((c) => c.includes("graphql"))).toBe(false);
+  expect(h.state.whenReady).toEqual({});
+  expect(h.tg.sent(topics.questions).at(-1)).toContain("трогает чувствительное");
+  const go = h.tg.calls.filter((c) => c.p.message_thread_id === topics.questions).at(-1).p.reply_markup.inline_keyboard[0][0].callback_data;
+  expect(go).toBe("pr:go:xsolla/neuronet#1:sens123");
+  await h.app.onUpdate(h.tg.press("pr:go:xsolla/neuronet#1:0000000"));
+  expect(toastOf()).toContain("изменился");
+  await h.app.onUpdate(h.tg.press(go));
+  expect(calls.filter((c) => c.includes("graphql")).length).toBe(1);
+});
+
+test("a Codex question comes as a card in Вопросы; a review that stopped by itself comes once in Алерты", async () => {
+  const q = { ...clean, ci: "SUCCESS", head: "ask1234", state: "ask", ask: "Менять API?" };
+  h = harness({ prs: [q], sh: async (c) => ({ code: 1, out: "[]" }) });
+  await h.app.tickOnce();
+  await h.app.tickOnce();
+  expect(h.tg.sent(topics.questions).filter((x) => x.includes("Менять API?")).length).toBe(1);
+  expect(h.tg.sent(topics.pr).filter((x) => x.includes("Менять API?")).length).toBe(0);
+});
+
+test("a photo reaches the agent as a local file, a voice note does not", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "inbox-"));
+  const said: string[] = [];
+  h = harness({ inbox: dir, turn: async function* (t) { said.push(t); yield result("ok"); } } as any);
+  (h.tg as any).fileHits = 0;
+  await h.app.onUpdate(h.tg.text("", { ...topic(topics.work), text: undefined, caption: "вот", photo: [{ file_id: "small" }, { file_id: "big" }] }));
+  await h.settle();
+  expect(said[0]).toContain("вот");
+  expect(said[0]).toContain("shot.jpg");
+  expect(h.tg.calls.find((c) => c.method === "getFile")!.p.file_id).toBe("big");
+  await h.app.onUpdate(h.tg.text("", { ...topic(topics.work), text: undefined, voice: { file_id: "v" } }));
+  expect(h.tg.sent(topics.work).at(-1)).toContain("текст, фото и файлы");
 });

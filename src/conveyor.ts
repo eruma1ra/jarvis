@@ -68,7 +68,7 @@ export const canBypass = (pr: Pr, f?: Facts) => onlyXcr(pr) || (!!f?.ciFix && pr
 
 /** What is broken for a worker to fix. A worker starts only on his press. */
 export const stuck = (pr: Pr) => pr.paperclip || pr.isInMergeQueue || BUSY_STATES.has(pr.state) || pr.busy ? null
-  : pr.jobFailed && pr.state !== "error" && pr.state !== "clean" ? "fix" : pr.mergeable === "CONFLICTING" ? "conflict" : gate(pr) === "fail" ? "ci" : null;
+  : pr.state === "ask" ? "ask" : pr.jobFailed && pr.state !== "error" && pr.state !== "clean" ? "fix" : pr.mergeable === "CONFLICTING" ? "conflict" : gate(pr) === "fail" ? "ci" : null;
 
 /** What he can press on a PR. Every move is his: nothing lands or starts on its own. */
 export function moves(pr: Pr, waiting: boolean, ns: "u" | "pr"): Btn[] {
@@ -99,6 +99,7 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
   if (pr.paperclip && !isReady(pr)) return []; // two fixers on one PR fight
   // Every PR of his, xsolla/neuronet too: his standing request of 2026-11-06, made knowing its AGENTS.md rule.
   if (pr.state === "findings" || pr.state === "none" || pr.state === "stale") return [{ do: "reviews" }];
+  if (pr.state === "ask") return [{ do: "card", kind: "ask", text: `❓ ${link(pr)} Codex спрашивает:\n${esc(short(pr.ask || "нужно твоё решение", 700))}\n\n🛠 отдаст вопрос рабочему.`, buttons: [{ label: "🛠 Починить", data: `pr:fix:${ref(pr)}`, style: "danger" }] }];
   if (pr.mergeable === "CONFLICTING") return [];
   const warn = facts?.sensitive ? "\n⚠️ Трогает чувствительное: посмотри глазами." : facts?.needsHuman ? "\n⚠️ На PR метка needs-human." : "";
   if (canBypass(pr, facts)) {
@@ -107,7 +108,9 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
   }
   if (!isReady(pr) || !facts) return []; // waiting for CI, or no facts: no card
   const step = facts.github && !landing(pr) && pr.repo === AUTOMATIONS ? "Сам не вольётся: .github идёт только руками. Вливай на GitHub." : nextStep(pr);
-  return [{ do: "card", kind: "ready", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${step}${warn}`, buttons: moves(pr, false, "pr") }];
+  // He saw the warning here, so this button does not ask again. It carries the head he saw.
+  const buttons = moves(pr, false, "pr").map((b) => (warn && b.data?.startsWith("pr:land:") ? { ...b, data: `pr:go:${ref(pr)}:${pr.head.slice(0, 7)}` } : b));
+  return [{ do: "card", kind: "ready", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${step}${warn}`, buttons }];
 }
 
 const REVIEW: Record<string, string> = {
@@ -127,16 +130,17 @@ export function bucket(pr: Pr): Bucket {
   return "work";
 }
 const ORDER: Bucket[] = ["ready", "stuck", "work", "queue"];
+const MANY_ROUNDS = 5; // Anton: three rounds are usually enough, more than five is a signal. A mark only: nothing stops.
 const BADGE: Record<Bucket, string> = { ready: "🟢", stuck: "🔴", work: "🔵", queue: "🟡" };
 
 /** The PR list: one button per PR with its number and title. Status and moves live on the PR's own card. */
 export function board(prs: Pr[], when: string, waiting: string[] = [], stale = false): { text: string; rows: Btn[][]; key: string } {
   const count = (b: Bucket) => prs.filter((p) => bucket(p) === b).length;
   const head = prs.length
-    ? `📋 <b>Мои PR: ${prs.length}</b>\n${ORDER.map((b) => `${BADGE[b]} ${count(b)}`).join(" · ")}\n\n🟢 готов · 🔴 застрял · 🔵 в работе · 🟡 в очереди\n📂 драфт · ⏳ вольётся сам\n\nНажми на PR: там статус и кнопки.`
+    ? `📋 <b>Мои PR: ${prs.length}</b>\n${ORDER.map((b) => `${BADGE[b]} ${count(b)}`).join(" · ")}\n\n🟢 готов · 🔴 застрял · 🔵 в работе · 🟡 в очереди\n📂 драфт · ⏳ вольётся сам · 🔂 много раундов\n\nНажми на PR: там статус и кнопки.`
     : "📋 <b>Мои PR: 0</b>\nОткрытых PR нет.";
   const rows: Btn[][] = ORDER.flatMap((b) => prs.filter((p) => bucket(p) === b)).map((p) =>
-    [{ label: `${BADGE[bucket(p)]}${p.isDraft ? "📂" : ""}${waiting.includes(p.url) ? "⏳" : ""} ${name(p)} ${short(p.title, 30)}`, data: `u:open:${ref(p)}` }]);
+    [{ label: `${BADGE[bucket(p)]}${p.isDraft ? "📂" : ""}${waiting.includes(p.url) ? "⏳" : ""}${p.rounds > MANY_ROUNDS ? "🔂" : ""} ${name(p)} ${short(p.title, 30)}`, data: `u:open:${ref(p)}` }]);
   rows.push([{ label: "🔄 Обновить", data: "u:refresh" }, { label: "🎛 Пульт", data: "u:panel" }]);
   const warn = stale ? "\n\n⚠️ GitHub не ответил: список старый." : "";
   return { text: `${head}${warn}\n\n<i>Обновлено ${when}</i>`, rows, key: head + warn + JSON.stringify(rows) };
@@ -149,8 +153,8 @@ function hint(pr: Pr, waiting: boolean) {
   if (pr.busy) return `Сейчас занят: ${pr.busy}.`;
   if (pr.paperclip && !isReady(pr)) return "Этим PR занимается Paperclip.";
   if (pr.state === "error") return "Ревью упало. Жми 🔁 Ревью.";
-  if (broken) return `${broken === "conflict" ? "Конфликт с базой" : broken === "ci" ? "Тесты красные" : "Codex не закрыл замечания"}. Жми 🛠 Починить.`;
   if (pr.state === "ask") return pr.ask ? `Codex спрашивает: ${pr.ask}` : "Codex ждёт твоего решения.";
+  if (broken) return `${broken === "conflict" ? "Конфликт с базой" : broken === "ci" ? "Тесты красные" : "Codex не закрыл замечания"}. Жми 🛠 Починить.`;
   if (pr.reviewDecision === "CHANGES_REQUESTED") return "Человек просит правки.";
   if (onlyXcr(pr)) return "Блокирует только XCR. Жми ⚡ Байпас.";
   if (waiting) return "Вольётся сам, когда будет готов.";
@@ -167,6 +171,7 @@ export function prCard(pr: Pr, waiting: boolean, when: string): { text: string; 
     `${BADGE[bucket(pr)]} <b>${link(pr)}</b>`, esc(short(pr.title, 200)), "",
     `${pr.isDraft ? "📂 Драфт" : "📬 Не драфт"} → ${esc(pr.baseRefName)}`,
     `Ревью: ${REVIEW[pr.state] ?? esc(pr.state)}${pr.rounds ? `, раунд ${pr.rounds}` : ""}`,
+    ...(pr.rounds > MANY_ROUNDS ? ["🔂 Много раундов: проверь подход или размер."] : []),
     `Тесты: ${ciIcon(pr)}`,
     ...(pr.red?.length ? [`Красные: ${esc(pr.red.slice(0, 3).join(", "))}`] : []), "",
     `<b>${esc(hint(pr, waiting))}</b>`, "", `<i>Обновлено ${when}</i>`,
@@ -178,11 +183,13 @@ export function prCard(pr: Pr, waiting: boolean, when: string): { text: string; 
   ] };
 }
 
+export type Run = { on?: boolean; ended?: string; why?: string };
 export type TickDeps = {
   paperclip: string;
   sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
   seen: Record<string, string[]>;            // url -> `${kind}@${head}` already done, one per PR head
-  card: (text: string, url: string, buttons?: Btn[]) => Promise<unknown>;
+  card: (text: string, url: string, buttons?: Btn[], kind?: string) => Promise<unknown>;
+  run?: (run: Run) => Promise<unknown>;      // the review conveyor's own state: it can stop by itself
   waiting?: string[];                        // PRs he pressed 🚀 on: they land by themselves, no clean card
   stopped?: () => boolean;                   // /off while this tick runs: no further side effect
   board?: (prs: Pr[], stale: boolean) => Promise<unknown>;
@@ -202,7 +209,7 @@ const parse = (r: { out: string }): Check[] | null => parseJson(r);
 export async function openPrs(paperclip: string, sh: TickDeps["sh"], fresh = false) {
   const res = await fetch(`${paperclip}/reviews/state.json`);
   if (!res.ok) throw new Error(`reviews/state.json: ${res.status}`);
-  const j = (await res.json()) as { prs: Pr[]; error?: string | null; conveyorOn?: boolean };
+  const j = (await res.json()) as { prs: Pr[]; error?: string | null; conveyorOn?: boolean; run?: Run };
   await Promise.all(j.prs.map(async (pr) => {
     pr.paperclip = !!j.conveyorOn && pr.repo === ATF && /\bAIF-\d+/.test(pr.title);
     const old = gates.get(pr.url);
@@ -236,8 +243,9 @@ export async function enqueue(pr: Pr, id: string, sh: TickDeps["sh"]) {
 }
 
 export async function tick(d: TickDeps) {
-  const { prs, error } = await openPrs(d.paperclip, d.sh);
+  const { prs, error, run } = await openPrs(d.paperclip, d.sh);
   if (error) d.log("reviews state:", error); // the list is the last good copy: fine for cards, not for landing
+  if (run) await d.run?.(run);
   if (error && !prs.length) return; // an empty failed read says nothing about any PR
   for (const pr of prs) {
     if (d.stopped?.()) return;
@@ -246,7 +254,7 @@ export async function tick(d: TickDeps) {
     for (const a of decide(pr, f)) {
       const key = `${a.do === "card" ? a.kind : a.do}@${pr.head}`;
       if (d.stopped?.() || d.seen[pr.url]?.includes(key) || (a.do === "card" && a.kind !== "bypass" && d.waiting?.includes(pr.url))) continue;
-      if (a.do === "card") await d.card(a.text, pr.url, a.buttons);
+      if (a.do === "card") await d.card(a.text, pr.url, a.buttons, a.kind);
       else if (!(await reviewsOne(d.paperclip, pr.url)).ok) continue;
       (d.seen[pr.url] ??= []).push(key); // after the send: a failed one is tried again next tick
     }

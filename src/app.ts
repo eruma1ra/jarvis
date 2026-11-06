@@ -5,15 +5,15 @@ import { createSdkMcpServer, tool, type Options } from "@anthropic-ai/claude-age
 import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, TOPICS, type Agent } from "./agents";
-import { board, bucket, canBypass, canLand, enqueue, esc, facts, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, stuck, tick, type Btn, type Pr } from "./conveyor";
+import { board, bucket, canBypass, canLand, enqueue, esc, facts, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Run } from "./conveyor";
 import { SECTIONS, browse, jiraCard, jiraCount, jiraHome, jiraSection, jiraStatuses, jiraTickets, loneTicket, sectionOf, sweepRows, type Section, type Ticket } from "./jira";
 import { sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
-import { off, on, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
+import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboards?: Record<string, string> };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string; pinned?: boolean }; jira?: { id: number; key: string; pinned?: boolean }; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number }; sweep?: string; whenReady?: Record<string, number | string> };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string; pinned?: boolean }; jira?: { id: number; key: string; pinned?: boolean }; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
 /** Rows of an alert-watch summary that still need someone. */
@@ -25,7 +25,7 @@ export type AppDeps = {
   query: SessionDeps["query"]; env: () => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
   paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
-  alerts?: () => Promise<string>; papercuts?: () => boolean;
+  alerts?: () => Promise<string>; papercuts?: () => string[]; inbox?: string;
   said?: (sessionId: string) => string; // what a chat wrote itself in the last hours
   booted?: string; exit?: () => void; // the commit this process runs, and how it leaves so that KeepAlive starts the new code
   tickets?: () => Promise<Ticket[]>;
@@ -65,7 +65,8 @@ export function createApp(d: AppDeps) {
 
   const sessions = makeSessions({
     tg, cards, chat, query: d.query, recs: () => state.sessions, save, env: d.env, claudePath: d.claudePath,
-    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, off: isOff,
+    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, off: isOff, limit: noteLimit,
+    door: (rec) => (rec.self ? { thread: rec.thread } : { thread: t.questions, ...(rec.thread ? { link: topicUrl(rec.thread) } : {}) }),
   });
 
   /** A fixed topic: its own long session with coordinator tools, so the answer stays in that topic. */
@@ -187,11 +188,25 @@ export function createApp(d: AppDeps) {
     stopCodex: () => d.sh(["pkill", "-f", CODEX_MARK]),
   });
 
+  /** How much of the plan is left, and one card when Claude warns. */
+  function noteLimit(info: any) {
+    if (!info) return;
+    const was = state.limit;
+    state.limit = { status: info.status, type: info.rateLimitType, resetsAt: info.resetsAt, ...(typeof info.utilization === "number" ? { used: info.utilization } : {}), ...(was?.warned ? { warned: was.warned } : {}) };
+    if (info.status !== "allowed" && was?.warned !== info.resetsAt) {
+      state.limit.warned = info.resetsAt;
+      void tg.send(t.alerts, `⚠️ Лимит Claude: ${info.status}, окно ${info.rateLimitType ?? "?"}.`).catch((e) => log("limit", String(e)));
+    }
+    save();
+  }
+
   async function panel(): Promise<{ text: string; rows: Btn[][] }> {
     const away = d.away.get();
+    let clip: boolean | undefined;
     const out = ["🎛 <b>Пульт Jarvis</b>", state.off ? "🔴 Всё выключено" : "🟢 Всё работает", `✈️ Away: ${away ? "вкл, вопросы из Desktop идут сюда" : "выкл"}`];
     try {
       const { prs, conveyorOn } = await openPrs(d.paperclip, d.sh);
+      clip = conveyorOn;
       const n = (b: string) => prs.filter((p) => bucket(p) === b).length;
       out.push(`📋 PR: 🟢 ${n("ready")} · 🔵 ${n("work")} · 🔴 ${n("stuck")} · 🟡 ${n("queue")}`, `🏭 Paperclip: ${conveyorOn ? "работает" : "на паузе"}`);
       const list = state.ticketList ?? [];
@@ -199,13 +214,19 @@ export function createApp(d: AppDeps) {
     } catch (e) { out.push(`🏭 Paperclip не отвечает: ${esc(String(e).slice(0, 100))}`); }
     if ((await d.sh(["pgrep", "-f", CODEX_MARK])).code === 0) out.push("🤖 Рабочие Codex заняты");
     out.push((await d.sh(["curl", "-sf", "-m", "2", MEMORY_HEALTH])).code === 0 ? "🧠 Память: работает" : "🧠 Память не отвечает");
+    const own = new Set(Object.values(state.sessions).map((r) => r.sessionId).filter(Boolean));
+    const chats = ((await peers()) ?? []).filter((p) => !own.has(p.sessionId));
+    if (chats.length) { const busy = chats.filter((p) => LIVE.has(p.status ?? "")).length; out.push(`💻 Чаты Desktop: ${busy} работает, ${chats.length - busy} ждут`); }
+    const l = state.limit;
+    if (l) out.push(`📊 Claude: ${l.used !== undefined ? `${Math.round(l.used * 100)}%` : l.status}${l.resetsAt ? `, сброс ${new Date(l.resetsAt * 1000).toLocaleDateString("ru-RU", { day: "numeric", month: "short", timeZone: "Asia/Vladivostok" })}` : ""}`);
+    if (cards.count()) out.push(`❓ Ждут ответа: ${cards.count()}`);
     const live = Object.values(state.sessions).filter((x) => !x.closed).map((r) => `▫️ ${esc(r.title)}: ${esc(sessions.status(r))}`);
     if (live.length) out.push("", "<b>Сессии</b>", ...live);
     return { text: out.join("\n"), rows: [
       [state.off ? { label: "🟢 Включить всё", data: "u:on" } : { label: "🔴 Выключить всё", data: "u:off" }],
       [{ label: `✈️ Away: ${away ? "выключить" : "включить"}`, data: "u:away" }, { label: "🔁 Ревью всем", data: "u:reviewall" }],
       [{ label: "📋 Мои PR", data: "u:prs" }, { label: "🎫 Jira", data: "u:jira" }, { label: "🤖 Агенты", data: "u:agents" }],
-      [{ label: "🔄 Обновить", data: "u:panel" }],
+      [...(clip === undefined ? [] : [clip ? { label: "⏸ Пауза Paperclip", data: "u:clip:off" } : { label: "▶️ Включить Paperclip", data: "u:clip:on" }]), { label: "🔄 Обновить", data: "u:panel" }],
     ] };
   }
 
@@ -266,9 +287,18 @@ export function createApp(d: AppDeps) {
       : "status" in go ? jiraTickets(s, go.status, list, await holders(list)) : jiraStatuses(s, list);
   }
 
-  /** Into the queue or straight into the base, with the head pinned. Only ever behind his press. */
-  async function land(pr: Pr) {
+  /** Into the queue or straight into the base, with the head pinned. Only ever behind his press.
+   *  What touches deploy, CI, secrets or carries needs-human is asked about first, unless he saw that warning on the card he pressed. */
+  async function land(pr: Pr, warned = false) {
     const done = () => (state.seen[pr.url] ??= []).push(`ready@${pr.head}`); // landed: no card inviting him to land it again
+    const f = warned ? undefined : await facts(pr, d.sh);
+    if (!warned && (!f || f.sensitive || f.needsHuman)) {
+      delete state.whenReady?.[pr.url];
+      save();
+      const why = !f ? "не смог прочитать файлы PR" : f.sensitive ? "трогает чувствительное" : "на нём метка needs-human";
+      await tg.send(t.questions, `⚠️ ${link(pr)}: ${why}.\n${esc(short(pr.title, 120))}\nВливать?`, [[{ label: "🚀 Влить", data: `pr:go:${pr.repo}#${pr.number}:${pr.head.slice(0, 7)}`, style: "danger" }], [{ label: "🌐 Открыть", url: pr.url }]], { html: true });
+      return "⚠️ Сначала вопрос: он в теме Вопросы";
+    }
     if (isOff()) return "Выключено, не влил";
     if (landing(pr) === "merge") {
       const r = await d.sh(["gh", "pr", "merge", pr.url, "--squash", "--match-head-commit", pr.head]);
@@ -322,6 +352,8 @@ export function createApp(d: AppDeps) {
     if (error) return "GitHub не отвечает. Попробуй позже.";
     const pr = prs.find((p) => p.url === url);
     if (!pr) return "PR уже закрыт";
+    const warned = verb === "go" && !!head && pr.head.startsWith(head);
+    if (verb === "go" && !warned) return "PR изменился. Открой его заново.";
     if (verb === "ready") {
       if (!landing(pr) && !isReady(pr)) return `Рано: здесь выход из драфта вливает сам. Сейчас ${phase(pr)}`;
       const r = await d.sh(["gh", "pr", "ready", url]);
@@ -354,7 +386,7 @@ export function createApp(d: AppDeps) {
       delete state.seen[url];
       pr.isDraft = false;
     }
-    if (canLand(pr) && !pr.busy) return land(pr);
+    if (canLand(pr) && !pr.busy) return land(pr, warned);
     (state.whenReady ??= {})[url] = pr.baseRefName;
     save();
     return "🚀 Вольётся, когда будет готов";
@@ -392,10 +424,16 @@ export function createApp(d: AppDeps) {
 
   async function route(m: any) {
     const thread: number | undefined = m.is_topic_message ? m.message_thread_id : undefined;
-    const text = (m.text ?? m.caption ?? "").trim().replace(/^\/goal@\w+/, "/goal"); // the bot menu adds its name
-    if (!text) { if (MEDIA.some((k) => m[k])) await tg.send(thread, "Пока понимаю только текст."); return; }
+    let text: string = (m.text ?? m.caption ?? "").trim().replace(/^\/goal@\w+/, "/goal"); // the bot menu adds its name
+    const media = m.photo?.at(-1) ?? m.document;
+    if (!text && !media) { if (MEDIA.some((k) => m[k])) await tg.send(thread, "Пока понимаю текст, фото и файлы."); return; }
     if (isOff()) return void (await tg.send(thread, "Выключено. /on включает."));
-    if (cards.reply(thread, text)) return;
+    if (text && !media && cards.reply(thread, text, m.reply_to_message?.message_id)) return;
+    if (media) {
+      const path = d.inbox ? await tg.file(media.file_id, d.inbox).catch((e) => { log("file", String(e)); return null; }) : null;
+      if (!path) return void (await tg.send(thread, "Файл не скачался. Telegram отдаёт ботам файлы до 20 МБ."));
+      text = `${text}\n\n[Он прислал файл: ${path}. Открой его инструментом Read.]`.trim();
+    }
     if (thread === t.work) return sessions.send(coordinator(), text);
     if (thread === undefined) return sessions.send(chatDesk(), text);
     const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);
@@ -503,6 +541,7 @@ export function createApp(d: AppDeps) {
       if (what === "off" || what === "on") { const done = onCommand(what, thread); await toast(what === "off" ? "Выключаю" : "Включаю"); await done; await chain; return repanel(); }
       if (what === "away") { d.away.set(!d.away.get()); if (!d.away.get()) await cards.cancelDesktop(); await toast(d.away.get() ? "Away включён" : "Away выключен"); return repanel(); }
       if (isOff() && what !== "unland") return void (await toast("Выключено. Сначала включи."));
+      if (what === "clip") return safely(async () => { await post(d.paperclip, "/conveyor/power", { on: ref === "on" }); await toast(ref === "on" ? "▶️ Paperclip включён" : "⏸ Paperclip на паузе"); await repanel(); });
       if (what === "reviewall") { const r = await reviewsAll(d.paperclip); return void (await toast(r.ok ? "🔁 Ревью запущено на всех PR" : `Не запустилось: ${r.status}`)); }
       return safely(async () => { await toast(await act(what!, url, head)); await open(); });
     }
@@ -545,7 +584,7 @@ export function createApp(d: AppDeps) {
   }
 
   async function worker(pr: Pr, kind: string) {
-    const what = kind === "ci" ? "CI красный" : kind === "conflict" ? "Конфликт с базой" : "Codex не закрыл замечания";
+    const what = kind === "ci" ? "CI красный" : kind === "conflict" ? "Конфликт с базой" : kind === "ask" ? `Codex спрашивает: ${pr.ask ?? "нужно решение"}` : "Codex не закрыл замечания";
     const prompt = `${what} на PR ${pr.url}. Почини в ветке этого PR и запушь. Ветку, которая просто отстала от базы, не обновляй.`;
     const live = Object.values(state.sessions).find((r) => r.pr === pr.url && !r.closed);
     if (live) { sessions.send(live, prompt); return true; }
@@ -557,16 +596,28 @@ export function createApp(d: AppDeps) {
     if (isOff()) return;
     await landWaiting();
     await tick({
-      paperclip: d.paperclip, sh: d.sh, seen: state.seen, log, board: liveBoard, waiting: waiting(), stopped: isOff,
-      card: (text, url, b) => tg.send(t.pr, text, [...(b?.length ? [b] : []), [{ label: "🌐 Открыть", url }]], { html: true }),
+      paperclip: d.paperclip, sh: d.sh, seen: state.seen, log, board: liveBoard, waiting: waiting(), stopped: isOff, run: reviewStopped,
+      card: (text, url, b, kind) => tg.send(kind === "ask" ? t.questions : t.pr, text, [...(b?.length ? [b] : []), [{ label: "🌐 Открыть", url }]], { html: true }),
     });
     save();
   }
 
-  /** Daily: one card when something tripped agents. The Инфра agent starts on his press. */
-  async function papercutsOnce() {
-    if (isOff() || !t.infra || !d.papercuts?.()) return;
-    await tg.send(t.infra, "🧰 В papercuts есть новые строки.", [[{ label: "▶️ Разобрать", data: "a:go:infra" }]]);
+  /** The reviews are the one thing that runs by itself, and they can stop by themselves. One card, or the PRs just stay blue. */
+  async function reviewStopped(run: Run) {
+    if (run.on || !run.ended || !run.why || state.reviewStop === run.ended || /чист|кнопк/i.test(run.why)) return;
+    await tg.send(t.alerts, `⚠️ Ревью встало: ${esc(run.why)}`, [[{ label: "🔁 Ревью всем", data: "u:reviewall", style: "primary" }]], { html: true });
+    state.reviewStop = run.ended;
+    save();
+  }
+
+  /** Once a day: one card with what tripped agents and what grew too big. The Инфра agent starts on his press. */
+  async function papercutsOnce(now = new Date()) {
+    const day = now.toLocaleDateString("sv-SE", { timeZone: "Asia/Vladivostok" });
+    if (isOff() || !t.infra || state.infraDay === day) return;
+    const lines = d.papercuts?.() ?? [];
+    if (lines.length) await tg.send(t.infra, `🧰 Есть что разобрать:\n${lines.map((x) => `▫️ ${x}`).join("\n")}`, [[{ label: "▶️ Разобрать", data: "a:go:infra", style: "success" }]]);
+    state.infraDay = day; // after the send: a failed card comes again
+    save();
   }
 
   /** Hourly: what alert-watch still holds open goes to topic Алерты, once per signature. */

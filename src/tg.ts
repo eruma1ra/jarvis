@@ -1,4 +1,5 @@
 // Telegram Bot API over fetch. Errors never carry the token.
+import { basename, join } from "node:path";
 export type Button = { label: string; data?: string; url?: string; style?: string };
 /** A bottom keyboard for one topic, null takes it away. Telegram shows it only in the topic it was sent to. */
 export const keyboard = (rows: string[][] | null) => (rows ? { keyboard: rows.map((r) => r.map((text) => ({ text }))), is_persistent: true, resize_keyboard: true } : { remove_keyboard: true });
@@ -113,5 +114,14 @@ export function telegram(token: string, chat: () => number, base = "https://api.
     }
   }
   const typing = (thread?: number) => call("sendChatAction", { ...where(thread), action: "typing" });
-  return { call, send, edit, typing };
+  /** A photo or a file he sent, saved locally. Telegram gives bots files up to 20 MB. */
+  async function file(id: string, dir: string) {
+    const f = await call<{ file_path: string }>("getFile", { file_id: id });
+    const res = await fetch(`${base}/file/bot${token}/${f.file_path}`, { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`getFile: ${res.status}`); // never the URL: it holds the token
+    const path = join(dir, `${Date.now()}-${basename(f.file_path)}`);
+    await Bun.write(path, res);
+    return path;
+  }
+  return { call, send, edit, typing, file };
 }

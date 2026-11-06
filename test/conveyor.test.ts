@@ -32,7 +32,7 @@ test("decide table: quiet unless a PR is ready or needs him", () => {
     [{ state: "clean", ci: null }, undefined, []],
     [{ state: "clean", mergeable: "UNKNOWN" }, undefined, []],
     [{ state: "error" }, undefined, []],
-    [{ state: "ask" }, undefined, []],
+    [{ state: "ask" }, undefined, ["card:ask:🛠 Починить"]],
     [{ ...NN }, undefined, []], // no facts, no card
     [{ ...NN }, facts, [QUEUE]],
     [{ ...NN }, { ...facts, sensitive: true }, [QUEUE]],
@@ -224,4 +224,16 @@ test("what a PR is really waiting on: approvals and scans stay visible, tags mea
   expect(prCard(pr({ ...NN, state: "clean", ci: null, gate: undefined }), false, "12:00").text).toContain("Проверок нет");
   const github = { sensitive: true, needsHuman: false, github: true };
   expect(decide(pr({ repo: "xsolla/neuronet-automations", title: "t" }), github)[0]).toMatchObject({ do: "card", text: expect.stringContaining("Сам не вольётся") });
+});
+
+test("many rounds are a mark, nothing more", () => {
+  expect(board([pr({ ...NN, rounds: 6, number: 3 })], "12:00").rows[0]![0]!.label).toContain("🔂");
+  expect(board([pr({ ...NN, rounds: 5, number: 3 })], "12:00").rows[0]![0]!.label).not.toContain("🔂");
+  expect(prCard(pr({ ...NN, rounds: 7 }), false, "12:00").text).toContain("Много раундов");
+});
+
+test("a warned card lands with the head he saw; a plain one keeps 🚀", () => {
+  const data = (f: any) => (decide(pr({ ...NN, head: "abcdef1234" }), f)[0] as any).buttons[0].data;
+  expect(data({ sensitive: true, needsHuman: false })).toBe("pr:go:xsolla/neuronet#1:abcdef1");
+  expect(data({ sensitive: false, needsHuman: false })).toBe("pr:land:xsolla/neuronet#1");
 });

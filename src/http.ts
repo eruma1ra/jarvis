@@ -24,6 +24,11 @@ export function serve(app: App, d: Pick<AppDeps, "cfg" | "tg" | "away" | "sh">, 
         if (!answers) return new Response(null, { status: 204 });
         return Response.json({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: { ...b.tool_input, answers } } });
       }
+      if (path === "/approve") { // a permission window in a Desktop chat: while he is away it is a card
+        if (!d.away.get()) return new Response(null, { status: 204 });
+        const yes = await app.cards.approve(topics.questions, `${await from(b)}${b.tool_name}\n\n${JSON.stringify(b.tool_input ?? {}).slice(0, 1500)}`, { desktop: true });
+        return Response.json({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: yes ? "allow" : "deny", ...(yes ? {} : { message: "Элимир запретил из Telegram." }) } } });
+      }
       if (path === "/post") {
         const thread = topics[b.topic as keyof Topics];
         if (!thread || typeof b.text !== "string") return new Response("bad topic or text", { status: 400 });

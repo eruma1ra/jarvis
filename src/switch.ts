@@ -16,7 +16,7 @@ export type SwitchDeps = {
 };
 
 const WEB = { "X-AIF": "1", "Content-Type": "application/json" };
-const post = async (base: string, path: string, body: unknown = {}) => {
+export const post = async (base: string, path: string, body: unknown = {}) => {
   const r = await fetch(`${base}${path}`, { method: "POST", headers: WEB, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
 };

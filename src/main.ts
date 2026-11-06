@@ -60,6 +60,21 @@ async function sh(cmd: string[]) {
   return { code: await p.exited, out: out || err };
 }
 
+const lines = (f: string) => { try { return readFileSync(f, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
+/** What the Инфра agent has to look at: what tripped agents, what grew too big, what waits for a look. */
+function papercuts() {
+  const skills = join(HOME, ".claude/skills"), proposals = join(HOME, ".claude/state/reflect/proposals");
+  const big = (existsSync(skills) ? readdirSync(skills) : []).filter((s) => lines(join(skills, s, "SKILL.md")) > 300);
+  const index = lines(join(HOME, ".claude/projects/-Users-e-tilindis-Documents-Job-neuronet/memory/MEMORY.md"));
+  const patches = existsSync(proposals) ? readdirSync(proposals).length : 0;
+  return [
+    ...(lines(PAPERCUTS) ? [`papercuts: ${lines(PAPERCUTS)} строк`] : []),
+    ...(big.length ? [`скиллы длиннее 300 строк: ${big.join(", ")}`] : []),
+    ...(patches ? [`правки reflect ждут: ${patches}`] : []),
+    ...(index > 180 ? [`индекс памяти: ${index} строк из 200`] : []),
+  ];
+}
+
 const LOCK_MS = 2 * 3_600_000; // a chat that touched a ticket in the last two hours holds it
 const CHUNK = 4_000_000;
 const NOT_WORK = /^(Workflow|Agent|Task|TodoWrite|mcp__ccd_)/; // planning and delegation name tickets without touching them
@@ -231,7 +246,7 @@ async function run() {
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
     briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), said, log,
-    papercuts: () => existsSync(PAPERCUTS) && statSync(PAPERCUTS).size > 0,
+    papercuts, inbox: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
   serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} } }, localToken());
@@ -241,8 +256,11 @@ async function run() {
   const alertsTick = () => app.alertsOnce().catch((e) => log("alerts", String(e)));
   setTimeout(alertsTick, 60_000);
   setInterval(alertsTick, 3_600_000);
-  setInterval(() => app.papercutsOnce().catch((e) => log("papercuts", String(e))), 86_400_000);
-  const ticketsTick = () => { app.sweepOnce().catch((e) => log("sweep", String(e))); return app.ticketsOnce().catch((e) => log("tickets", String(e))); };
+  const ticketsTick = () => {
+    app.papercutsOnce().catch((e) => log("papercuts", String(e)));
+    app.sweepOnce().catch((e) => log("sweep", String(e)));
+    return app.ticketsOnce().catch((e) => log("tickets", String(e)));
+  };
   setTimeout(ticketsTick, 90_000);
   setInterval(ticketsTick, 900_000);
   await app.poll();

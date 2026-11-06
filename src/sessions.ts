@@ -15,6 +15,8 @@ export type SessionDeps = {
   claudePath?: string; model: string; briefDir: string; idleMs: number; tools: (rec: Rec) => Options["mcpServers"]; log: (...a: unknown[]) => void;
   lockedBy?: (rec: Rec, keys: string[]) => Promise<string | undefined>; // a live session already on one of these tickets
   off?: () => boolean; // the one door every start goes through
+  door?: (rec: Rec) => { thread?: number; link?: string }; // where his decisions wait: one topic for all agents
+  limit?: (info: any) => void; // what Claude says about the plan's limit
 };
 
 // Shells and browsers that run past the guard: a session uses Bash, where the guard, the hooks and the gh shim all stand.
@@ -55,11 +57,12 @@ export function sessions(d: SessionDeps) {
       // Under bypassPermissions this fires only for AskUserQuestion and for a hook that answered "ask" (spike, 2026-11-06).
       // A hook's "ask" means his click, so it becomes a card: letting it through would switch the hook off here.
       canUseTool: async (name, input, o) => {
+        const door = d.door?.(rec) ?? { thread: rec.thread };
         if (name !== "AskUserQuestion") {
-          const ok = await d.cards.approve(rec.thread, `${o?.decisionReason ?? name}\n\n${String(input.command ?? JSON.stringify(input)).slice(0, 700)}`);
+          const ok = await d.cards.approve(door.thread, `${rec.title}\n${o?.decisionReason ?? name}\n\n${String(input.command ?? JSON.stringify(input)).slice(0, 700)}`, { home: rec.thread, ...(door.link ? { link: door.link } : {}) });
           return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "Элимир запретил это действие." };
         }
-        const answers = await d.cards.ask(rec.thread, input.questions as Question[]);
+        const answers = await d.cards.ask(door.thread, input.questions as Question[], `${rec.title}\n`, false, { home: rec.thread, ...(door.link ? { link: door.link } : {}) });
         return answers ? { behavior: "allow", updatedInput: { ...input, answers } } : { behavior: "deny", message: "Вопрос отменён: работа остановлена." };
       },
       hooks: { PreToolUse: [{ timeout: MONTH, onFailure: "block", hooks: [async (h) => {
@@ -72,7 +75,8 @@ export function sessions(d: SessionDeps) {
         const who = await holder();
         if (who) return deny(`Над ${keys.join(", ")} уже работает «${who}». Не трогай этот тикет, отметь в отчёте.`);
         if (v.action === "allow") return {};
-        if (!(await d.cards.approve(rec.thread, `${v.what}\nКуда: ${v.to}\n\n${v.text}`))) return deny("Элимир запретил это действие.");
+        const door = d.door?.(rec) ?? { thread: rec.thread };
+        if (!(await d.cards.approve(door.thread, `${rec.title}\n${v.what}\nКуда: ${v.to}\n\n${v.text}`, { home: rec.thread, ...(door.link ? { link: door.link } : {}) }))) return deny("Элимир запретил это действие.");
         const late = await holder(); // a card can wait for hours
         if (late) return deny(`Пока карточка ждала, над ${keys.join(", ")} начал работать «${late}». Не трогай этот тикет.`);
         // The gh in the session's PATH lets a pressed command through only with this mark; the guard refuses it from a session.
@@ -96,6 +100,7 @@ export function sessions(d: SessionDeps) {
   async function handle(rec: Rec, l: Live, m: any) {
     if (m.type === "system" && m.subtype === "init") { rec.sessionId = m.session_id; d.save(); return; }
     if (m.type === "system" && m.subtype === "background_tasks_changed") { l.bg = m.tasks.length; return; }
+    if (m.type === "rate_limit_event") return d.limit?.(m.rate_limit_info);
     if (m.type === "assistant") {
       const t = m.message.content.findLast?.((b: any) => b.type === "tool_use");
       if (t) l.tool = t.name;

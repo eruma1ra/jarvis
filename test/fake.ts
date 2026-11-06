@@ -12,7 +12,9 @@ export function fakeTelegram() {
   const calls: { method: string; p: any }[] = [];
   let updates: any[] = [], msg = 100, topic = 50, fail429 = 0;
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-    const method = new URL(req.url).pathname.split("/").pop()!;
+    const url = new URL(req.url);
+    if (url.pathname.includes("/file/bot")) return new Response("image"); // the file itself
+    const method = url.pathname.split("/").pop()!;
     const p = (await req.json()) as any;
     if (method === "getUpdates") {
       const out = updates.filter((u) => u.update_id >= (p.offset ?? 0));
@@ -21,6 +23,7 @@ export function fakeTelegram() {
     }
     if (fail429 > 0) { fail429--; return Response.json({ ok: false, description: "Too Many Requests", parameters: { retry_after: 0 } }, { status: 429 }); }
     calls.push({ method, p });
+    if (method === "getFile") return Response.json({ ok: true, result: { file_path: "photos/shot.jpg" } });
     if (method === "createForumTopic") return Response.json({ ok: true, result: { message_thread_id: ++topic, name: p.name } });
     return Response.json({ ok: true, result: { message_id: ++msg } });
   } });
@@ -86,7 +89,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
   const cronCalls: any[] = [], shCalls: string[][] = [];
   const app = createApp({
     cfg: { ownerId: OWNER, groupId: GROUP, topics }, state, save() {}, tg, query: q.query as any, env: () => ({}), briefDir: join(dir, "brief"),
-    jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {},
+    jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {}, ...((o as any).inbox ? { inbox: (o as any).inbox } : {}),
     sh: o.sh ?? (async (c) => { shCalls.push(c); return { code: 0, out: c.includes("agents") ? "[]" : "" }; }),
     crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
     away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}), ...(o.exit ? { exit: o.exit } : {}), ...(o.booted ? { booted: o.booted } : {}),

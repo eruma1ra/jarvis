@@ -6,7 +6,7 @@ import { createApp, newState, type AppDeps } from "../src/app";
 import { telegram } from "../src/tg";
 
 export const OWNER = 7, GROUP = -100, STRANGER = 9;
-export const topics = { work: 2, pr: 3, questions: 4, alerts: 5 };
+export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6 };
 
 export function fakeTelegram() {
   const calls: { method: string; p: any }[] = [];
@@ -73,6 +73,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
   mkdirSync(join(dir, "brief"));
   writeFileSync(join(dir, "brief/coordinator.md"), "c");
   writeFileSync(join(dir, "brief/worker.md"), "w");
+  writeFileSync(join(dir, "brief/factory.md"), "причину");
   const tgFake = fakeTelegram(), pc = fakePaperclip(o.prs);
   const tg = telegram("TOKEN", () => GROUP, tgFake.base, () => Promise.resolve());
   const q = fakeQuery(o.turn ?? (async function* (t) { yield result(`эхо: ${t}`); }));

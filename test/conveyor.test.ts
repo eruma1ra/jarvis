@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { decide, tick, type Pr } from "../src/conveyor";
+import { decide, phase, tick, type Pr } from "../src/conveyor";
 
 const pr = (o: Partial<Pr> = {}): Pr => ({
   url: "https://github.com/xsolla/ai-task-factory/pull/1", repo: "xsolla/ai-task-factory", number: 1, title: "t", isDraft: false,
@@ -18,8 +18,9 @@ test("decide table", () => {
     [{ busy: "другая сессия" }, facts, []],
     [{ state: "none" }, undefined, ["reviews"]],
     [{ state: "stale", repo: "xsolla/mini-apps" }, undefined, ["reviews"]],
-    [{ state: "none", ...NN }, undefined, ["card:review"]],
-    [{ state: "findings", ...NN }, undefined, ["card:review"]],
+    [{ state: "none", ...NN }, undefined, ["reviews"]],
+    [{ state: "stale", ...NN }, undefined, ["reviews"]],
+    [{ state: "findings", ...NN }, undefined, ["reviews"]],
     [{ state: "findings" }, undefined, ["reviews"]],
     [{ state: "findings", jobFailed: true }, undefined, ["worker:fix"]],
     [{ state: "clean", mergeable: "CONFLICTING" }, undefined, ["worker:conflict"]],
@@ -49,7 +50,22 @@ test("decide table", () => {
   for (const [o, f, want] of table) expect([o, kinds(pr(o), f)]).toEqual([o, want]);
 });
 
-test("tick: one card per head, a new head resets, closed PR is reported", async () => {
+test("the error card offers a restart", () => {
+  const a = decide(pr({ state: "error" }))[0] as any;
+  expect(a.button.data).toBe("pr:review:xsolla/ai-task-factory#1");
+});
+
+test("phase table", () => {
+  const table: [Partial<Pr>, string][] = [
+    [{ state: "running" }, "ревью идёт"], [{ state: "fixing" }, "Codex чинит"], [{ state: "findings" }, "есть замечания"],
+    [{ state: "clean", mergeable: "CONFLICTING" }, "конфликт с базой"], [{ state: "clean", ci: "FAILURE" }, "CI красный"],
+    [{ state: "clean", ci: "PENDING" }, "ревью чистое, ждём CI"], [{ state: "clean" }, "ревью чистое, CI зелёный"],
+    [{ state: "none" }, ""], [{ state: "clean", isInMergeQueue: true }, ""],
+  ];
+  for (const [o, want] of table) expect([o, phase(pr(o))]).toEqual([o, want]);
+});
+
+test("tick: one action per head, a new head resets, status lines on change, closed PR is reported", async () => {
   const hits: string[] = [];
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (r) => {
     const u = new URL(r.url);
@@ -57,20 +73,21 @@ test("tick: one card per head, a new head resets, closed PR is reported", async 
     hits.push(`${u.pathname} ${await r.text()}`);
     return Response.json({ ok: true });
   } });
-  let list: Pr[] = [pr({ state: "none", ...NN, url: "u1" }), pr({ state: "none", url: "u2" })];
+  let list: Pr[] = [pr({ state: "none", ...NN, url: "u1" }), pr({ state: "none", url: "u2" }), pr({ state: "findings", title: "x (AIF-7)", url: "u3" })];
   const cards: string[] = [], reports: string[] = [];
   const d = {
-    paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, known: {}, log() {},
+    paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, known: {}, phases: {}, log() {},
     sh: async (c: string[]) => ({ code: 0, out: c.includes("state") ? "MERGED\n" : "{}" }),
     card: async (t: string) => cards.push(t), report: async (t: string) => reports.push(t), worker: async () => {},
   };
   await tick(d); await tick(d);
-  expect(cards.length).toBe(1);
-  expect(hits).toEqual([`/reviews/one {"urls":["u2"]}`]);
+  expect(cards.length).toBe(0);
+  expect(hits).toEqual([`/reviews/one {"urls":["u1"]}`, `/reviews/one {"urls":["u2"]}`, `/reviews/one {"urls":["u3"]}`]);
+  expect(reports.filter((r) => r.includes("есть замечания")).length).toBe(1);
   list = [pr({ state: "none", ...NN, url: "u1", head: "def" })];
   await tick(d);
-  expect(cards.length).toBe(2);
-  expect(reports[0]).toContain("Влит");
+  expect(hits.length).toBe(4);
+  expect(reports.some((r) => r.includes("Влит"))).toBe(true);
   srv.stop(true);
 });
 
@@ -78,7 +95,7 @@ test("tick: facts failure never queues", async () => {
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ prs: [pr(NN)] }) });
   const calls: string[][] = [];
   await tick({
-    paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, known: {}, log() {},
+    paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, known: {}, phases: {}, log() {},
     sh: async (c) => { calls.push(c); return { code: 1, out: "boom" }; },
     card: async () => {}, report: async () => {}, worker: async () => {},
   });

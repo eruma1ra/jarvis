@@ -112,7 +112,7 @@ async function setup() {
   }
   const chat = await tg.call("getChat", { chat_id: group });
   if (!chat.is_forum) throw new Error("В группе выключены темы. Включи их в настройках группы и повтори.");
-  const names: [keyof Topics, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"]];
+  const names: [keyof Topics, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"], ["factory", "AI Factory"]];
   const topics = (cfg.topics ?? {}) as Topics;
   for (const [k, name] of names)
     if (!topics[k]) topics[k] = (await tg.call("createForumTopic", { chat_id: group, name })).message_thread_id;
@@ -121,7 +121,7 @@ async function setup() {
   await tg.call("setMyCommands", {
     scope: { type: "chat", chat_id: group },
     commands: [
-      { command: "status", description: "Что сейчас работает" }, { command: "off", description: "Выключить всё" },
+      { command: "status", description: "Что сейчас работает" }, { command: "review", description: "Запустить ревью вручную: все PR или ссылка" }, { command: "off", description: "Выключить всё" },
       { command: "on", description: "Включить всё" }, { command: "away", description: "Вопросы из Desktop сюда: вкл/выкл" },
     ],
   });

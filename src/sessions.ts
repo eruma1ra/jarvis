@@ -6,7 +6,7 @@ import type { Cards, Question } from "./cards";
 import { guard } from "./guard";
 import type { Tg } from "./tg";
 
-export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; sessionId?: string; busy: boolean; closed?: boolean; pr?: string };
+export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string };
 type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; tool?: string; since: number; idle?: Timer; typing?: Timer; bg: number };
 
 export type SessionDeps = {
@@ -22,7 +22,7 @@ const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToo
 export function sessions(d: SessionDeps) {
   const live = new Map<string, Live>();
   const say = (rec: Rec, text: string) => d.tg.send(rec.thread, text).catch((e) => d.log("send", rec.title, String(e)));
-  const brief = (rec: Rec) => readFileSync(join(d.briefDir, rec.kind === "coordinator" ? "coordinator.md" : "worker.md"), "utf8");
+  const brief = (rec: Rec) => readFileSync(join(d.briefDir, rec.brief ?? (rec.kind === "coordinator" ? "coordinator.md" : "worker.md")), "utf8");
 
   function options(rec: Rec, l: Live): Options {
     return {
@@ -91,15 +91,17 @@ export function sessions(d: SessionDeps) {
       }
     }
     void (async () => {
+      let failed = false;
       try {
         for await (const m of d.query({ prompt: input(), options: options(rec, l) }) as AsyncIterable<SDKMessage>) await handle(rec, l, m);
       } catch (e) {
-        if (!l.aborted) { d.log("session", rec.title, String(e)); await say(rec, `Сессия упала: ${String(e).slice(0, 300)}`); rec.busy = false; d.save(); }
+        // No resend after a crash: retrying a broken session would loop forever and flood the topic.
+        if (!l.aborted) { failed = true; d.log("session", rec.title, String(e)); await say(rec, `Сессия упала: ${String(e).slice(0, 300)}\nНапиши ещё раз, когда починим.`); rec.busy = false; d.save(); }
       } finally {
         typing(rec, l, false);
         clearTimeout(l.idle);
         if (live.get(rec.key) === l) live.delete(rec.key);
-        if (l.queue.length && !l.aborted) { const rest = l.queue.splice(0); rest.forEach((t) => send(rec, t)); }
+        if (l.queue.length && !l.aborted && !failed) { const rest = l.queue.splice(0); rest.forEach((t) => send(rec, t)); }
       }
     })();
     return l;

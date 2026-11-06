@@ -30,14 +30,11 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
   const acts: Act[] = pr.rounds > 5 ? [card(pr, "rounds", `Уже ${pr.rounds} раундов ревью. Проверь подход или размер PR. Конвейер продолжает.`)] : [];
   if (pr.paperclip && !(pr.state === "clean" && pr.mergeable !== "CONFLICTING" && !(pr.ci && RED.has(pr.ci)))) return acts; // two fixers on one PR fight
   if (pr.jobFailed) return [...acts, { do: "worker", kind: "fix" }];
-  if (pr.state === "findings" || pr.state === "none" || pr.state === "stale") {
-    if (pr.repo === NEURONET) // AGENTS.md: AI review only when a person asks. The press is the ask.
-      return [...acts, card(pr, "review", "Ждёт ревью или правок.", { label: "Ревью", data: `pr:review:${prId(pr)}` })];
-    return [...acts, { do: "reviews" }];
-  }
+  // Every PR of his, xsolla/neuronet too: his standing request of 2026-11-06, made knowing its AGENTS.md rule.
+  if (pr.state === "findings" || pr.state === "none" || pr.state === "stale") return [...acts, { do: "reviews" }];
   if (pr.mergeable === "CONFLICTING") return [...acts, { do: "worker", kind: "conflict" }];
   if (pr.ci && RED.has(pr.ci)) return [...acts, { do: "worker", kind: "ci" }];
-  if (pr.state === "error") return [...acts, card(pr, "error", "Ревью упало.")];
+  if (pr.state === "error") return [...acts, card(pr, "error", "Ревью упало.", { label: "Запустить снова", data: `pr:review:${prId(pr)}` })];
   if (pr.state === "ask") return [...acts, card(pr, "ask", "В комментариях нужно твоё решение.")];
   if (pr.state !== "clean" || pr.ci !== "SUCCESS" || pr.mergeable !== "MERGEABLE") return acts; // wait for CI
   if (!facts) return acts;
@@ -50,6 +47,18 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
   return [...acts, card(pr, "ready", "Чистый и зелёный. Этот репозиторий конвейер сам не вливает.")];
 }
 
+/** The status line in the PR topic; "" means nothing to tell. */
+export function phase(pr: Pr): string {
+  if (pr.isInMergeQueue) return "";
+  if (pr.state === "running") return "ревью идёт";
+  if (pr.state === "fixing") return "Codex чинит";
+  if (pr.state === "findings") return "есть замечания";
+  if (pr.mergeable === "CONFLICTING") return "конфликт с базой";
+  if (pr.ci && RED.has(pr.ci)) return "CI красный";
+  if (pr.state === "clean") return pr.ci === "SUCCESS" ? "ревью чистое, CI зелёный" : "ревью чистое, ждём CI";
+  return "";
+}
+
 export const wantsFacts = (pr: Pr) => pr.state === "clean" && pr.ci === "SUCCESS" && pr.mergeable === "MERGEABLE" && !pr.isInMergeQueue;
 
 export type TickDeps = {
@@ -57,6 +66,7 @@ export type TickDeps = {
   sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
   seen: Record<string, string[]>;            // url -> `${kind}@${head}` already done, one per PR head
   known: Record<string, string>;             // url -> title of PRs seen open last tick
+  phases: Record<string, string>;            // url -> last status line sent
   card: (text: string, button?: { label: string; data: string }) => Promise<unknown>;
   report: (text: string) => Promise<unknown>;
   worker: (pr: Pr, kind: string) => Promise<unknown>;
@@ -66,6 +76,7 @@ export type TickDeps = {
 const WEB = { "X-AIF": "1", "Content-Type": "application/json" };
 export const reviewsOne = (paperclip: string, url: string) =>
   fetch(`${paperclip}/reviews/one`, { method: "POST", headers: WEB, body: JSON.stringify({ urls: [url] }) });
+export const reviewsAll = (paperclip: string) => fetch(`${paperclip}/reviews/run`, { method: "POST", headers: WEB, body: "{}" });
 
 async function facts(pr: Pr, d: TickDeps): Promise<Facts | undefined> {
   const r = await d.sh(["gh", "pr", "view", pr.url, "--json", "id,labels,files"]);
@@ -90,7 +101,7 @@ export async function tick(d: TickDeps) {
   const { prs, error, conveyorOn } = (await res.json()) as { prs: Pr[]; error?: string | null; conveyorOn?: boolean };
   if (error) d.log("reviews state:", error); // the list is the last good copy, safe to act on
   for (const pr of prs) {
-    pr.paperclip = !!conveyorOn && pr.repo === ATF;
+    pr.paperclip = !!conveyorOn && pr.repo === ATF && /\bAIF-\d+/.test(pr.title); // only the PRs its coder opened
     d.seen[pr.url] = (d.seen[pr.url] ?? []).filter((k) => k.endsWith(`@${pr.head}`));
     const f = wantsFacts(pr) ? await facts(pr, d) : undefined;
     for (const a of decide(pr, f)) {
@@ -105,6 +116,11 @@ export async function tick(d: TickDeps) {
         await d.report(r.code === 0 ? `В очереди: ${pr.repo}#${pr.number} ${pr.url}` : `Не поставил в очередь ${pr.url}: ${r.out.slice(0, 300)}`);
       }
     }
+    const now = phase(pr);
+    if (now && d.phases[pr.url] !== now) {
+      d.phases[pr.url] = now;
+      await d.report(`${pr.repo.split("/")[1]}#${pr.number}: ${now}\n${pr.url}`);
+    }
   }
   const open = new Set(prs.map((p) => p.url));
   for (const [url, title] of Object.entries(d.known)) {
@@ -113,6 +129,7 @@ export async function tick(d: TickDeps) {
     await d.report(`${r.out.trim() === "MERGED" ? "Влит" : "Закрыт"}: ${title} ${url}`);
     delete d.known[url];
     delete d.seen[url];
+    delete d.phases[url];
   }
   for (const pr of prs) d.known[pr.url] = pr.title;
 }

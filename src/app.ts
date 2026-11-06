@@ -4,15 +4,15 @@ import { resolve } from "node:path";
 import { createSdkMcpServer, tool, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { cards as makeCards } from "./cards";
-import { reviewsOne, tick, type Pr } from "./conveyor";
+import { reviewsAll, reviewsOne, tick, type Pr } from "./conveyor";
 import { sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
 
-export type Topics = { work: number; pr: number; questions: number; alerts: number };
+export type Topics = { work: number; pr: number; questions: number; alerts: number; factory?: number };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; known: Record<string, string> };
-export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, known: {} });
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; known: Record<string, string>; phases: Record<string, string> };
+export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, known: {}, phases: {} });
 
 export type AppDeps = {
   cfg: Required<Pick<Config, "ownerId" | "groupId" | "topics">> & Config; state: State; save: () => void; tg: Tg;
@@ -22,7 +22,8 @@ export type AppDeps = {
   log: (...a: unknown[]) => void;
 };
 
-const COMMAND = /^\/(on|off|status|away)(?:@\w+)?(?:\s|$)/;
+const COMMAND = /^\/(on|off|status|away|review)(?:@\w+)?(?:\s+(\S+))?\s*$/;
+const PR_REF = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\/pull\/|#)(\d+)/;
 const MEDIA = ["photo", "voice", "video", "video_note", "audio", "document", "sticker"];
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 const slug = (title: string, fallback: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || fallback;
@@ -47,6 +48,11 @@ export function createApp(d: AppDeps) {
     return (state.sessions[String(t.work)] ??= { key: String(t.work), thread: t.work, title: "Работа", cwd: `${d.jobDir}/neuronet`, kind: "coordinator", busy: false });
   }
 
+  /** The tab for repairing AI Factory: its own long session, with coordinator tools and its own brief. */
+  function factory(): Rec {
+    return (state.sessions[String(t.factory)] ??= { key: String(t.factory), thread: t.factory, title: "AI Factory", cwd: `${d.jobDir}/neuronet`, kind: "coordinator", brief: "factory.md", busy: false });
+  }
+
   async function startTask(a: { title: string; repo: string; prompt: string; pr?: string }) {
     const cwd = resolve(d.jobDir, a.repo);
     if (!cwd.startsWith(`${d.jobDir}/`) || !existsSync(cwd)) throw new Error(`Нет такой папки в ${d.jobDir}: ${a.repo}`);
@@ -59,8 +65,8 @@ export function createApp(d: AppDeps) {
   }
 
   function tools(rec: Rec): Options["mcpServers"] {
-    const post = tool("post", "Написать в тему Telegram: work, pr, questions, alerts. Только статусы и ссылки.",
-      { topic: z.enum(["work", "pr", "questions", "alerts"]), text: z.string() },
+    const post = tool("post", "Написать в тему Telegram: work, pr, questions, alerts, factory. Только статусы и ссылки.",
+      { topic: z.enum(["work", "pr", "questions", "alerts", "factory"]), text: z.string() },
       async (a) => { await tg.send(t[a.topic], a.text); return ok("отправлено"); });
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
@@ -93,10 +99,21 @@ export function createApp(d: AppDeps) {
     return out.join("\n");
   }
 
-  async function onCommand(cmd: string, thread?: number) {
+  /** The manual door: reviews start by themselves, this is for when something broke. */
+  async function review(thread: number | undefined, arg?: string) {
+    if (state.off) return void (await tg.send(thread, "Выключено. /on включает."));
+    const m = arg ? PR_REF.exec(arg) : null;
+    if (arg && !m) return void (await tg.send(thread, "Не понял PR. Пример: /review https://github.com/xsolla/neuronet/pull/1"));
+    const url = m ? `https://github.com/${m[1]}/pull/${m[2]}` : "";
+    const r = await (url ? reviewsOne(d.paperclip, url) : reviewsAll(d.paperclip));
+    await tg.send(thread, r.ok ? `Ревью запущено: ${url || "все открытые PR"}` : `Не запустилось: ${r.status}`);
+  }
+
+  async function onCommand(cmd: string, thread?: number, arg?: string) {
     if (cmd === "off") return void run(() => off(switchDeps(thread)));
     if (cmd === "on") return void run(() => on(switchDeps(thread)));
     if (cmd === "status") return void (await tg.send(thread, await status()));
+    if (cmd === "review") return review(thread, arg);
     d.away.set(!d.away.get());
     if (!d.away.get()) await cards.cancelDesktop();
     await tg.send(thread, d.away.get() ? "Away включён: вопросы из чатов Desktop идут в тему Вопросы." : "Away выключен: вопросы снова в приложении.");
@@ -109,6 +126,7 @@ export function createApp(d: AppDeps) {
     if (state.off) return void (await tg.send(thread, "Выключено. /on включает."));
     if (cards.reply(thread, text)) return;
     if (thread === t.work) return sessions.send(coordinator(), text);
+    if (t.factory && thread === t.factory) return sessions.send(factory(), text);
     const feed = thread === undefined ? "General" : thread === t.pr ? "PR" : thread === t.questions ? "Вопросы" : thread === t.alerts ? "Алерты" : null;
     if (feed) return sessions.send(coordinator(), `[Из темы ${feed}] ${text}`);
     const rec = (state.sessions[String(thread)] ??= {
@@ -144,7 +162,7 @@ export function createApp(d: AppDeps) {
     if (!m) return;
     if (!allowed(cfg, m.from, m.chat)) return void log("drop", `from ${m.from?.id} chat ${m.chat?.id}`);
     const cmd = COMMAND.exec(m.text ?? "");
-    if (cmd) return onCommand(cmd[1]!, m.is_topic_message ? m.message_thread_id : undefined);
+    if (cmd) return onCommand(cmd[1]!, m.is_topic_message ? m.message_thread_id : undefined, cmd[2]);
     return route(m);
   }
 
@@ -160,7 +178,7 @@ export function createApp(d: AppDeps) {
   async function tickOnce() {
     if (state.off) return;
     await tick({
-      paperclip: d.paperclip, sh: d.sh, seen: state.seen, known: state.known, log, worker,
+      paperclip: d.paperclip, sh: d.sh, seen: state.seen, known: state.known, phases: state.phases, log, worker,
       card: (text, b) => tg.send(t.pr, text, b ? [[b]] : undefined), report: (text) => tg.send(t.pr, text),
     });
     save();

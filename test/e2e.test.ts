@@ -268,3 +268,37 @@ test("/away off gives waiting Desktop questions back to the app", async () => {
   await h.app.onUpdate(h.tg.text("/away"));
   expect(await wait).toBeNull();
 });
+
+test("/review: all PRs, one PR, a bad reference, and nothing while off", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.text("/review"));
+  await h.app.onUpdate(h.tg.text("/review https://github.com/xsolla/neuronet/pull/12"));
+  await h.app.onUpdate(h.tg.text("/review@elimir_jarvis_bot xsolla/mini-apps#7"));
+  await h.app.onUpdate(h.tg.text("/review абв"));
+  await h.settle();
+  expect(h.pc.hits).toEqual(["/reviews/run {}", `/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/12"]}`, `/reviews/one {"urls":["https://github.com/xsolla/mini-apps/pull/7"]}`]);
+  expect(h.tg.sent(undefined)[3]).toContain("Не понял PR");
+  h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
+  await h.app.onUpdate(h.tg.text("/review"));
+  await h.settle();
+  expect(h.pc.hits.length).toBe(3);
+});
+
+test("AI Factory tab is its own long session with its own brief and coordinator tools", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.text("разбери", topic(topics.factory!)));
+  await h.settle();
+  expect(h.tg.sent(topics.factory!)).toEqual(["эхо: разбери"]);
+  const rec = h.state.sessions[String(topics.factory)];
+  expect([rec.kind, rec.brief, rec.title]).toEqual(["coordinator", "factory.md", "AI Factory"]);
+  expect(h.q.started[0].systemPrompt.append).toContain("причину");
+});
+
+test("a session that cannot start reports once and does not retry forever", async () => {
+  h = harness();
+  h.state.sessions["88"] = { key: "88", thread: 88, title: "сломанная", cwd: "/tmp", kind: "task", brief: "missing.md", busy: false };
+  await h.app.onUpdate(h.tg.text("раз", topic(88)));
+  await h.settle();
+  expect(h.tg.sent(88).length).toBe(1);
+  expect(h.tg.sent(88)[0]).toContain("Сессия упала");
+});

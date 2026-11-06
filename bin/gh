@@ -16,7 +16,7 @@ all=" $* "
 case "${words[*]}" in
   "pr merge"|"pr ready"|"pr close"|"pr reopen") stop "это делает только Элимир кнопкой в Telegram." ;;
   "pr create"|"pr new") [[ "$all" == *" --draft "* || "$all" == *" -d "* ]] || stop "PR открывай только драфтом: gh pr create --draft." ;;
-  "pr comment"|"pr review"|"issue comment"|"issue create"|"issue close"|"issue edit"|"issue reopen") [ -n "${JARVIS_OK:-}" ] || stop "это уходит от его имени: нужна его кнопка, вызывай gh прямой командой, служба покажет карточку." ;;
+  "pr comment"|"pr review"|"pr edit"|"issue comment"|"issue create"|"issue close"|"issue edit"|"issue reopen") [ -n "${JARVIS_OK:-}" ] || stop "это уходит от его имени: нужна его кнопка, вызывай gh прямой командой, служба покажет карточку." ;;
   "repo delete"|"repo edit"|"repo archive"|"repo rename"|"repo create"|"secret set"|"secret delete"|"variable set"|"release create"|"release delete"|"workflow run"|"workflow enable"|"workflow disable") stop "это меняет репозиторий: только Элимир." ;;
   api*)
     case "$all" in

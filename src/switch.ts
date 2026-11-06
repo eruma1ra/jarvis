@@ -36,6 +36,8 @@ export async function off(d: SwitchDeps) {
     const st = (await (await fetch(`${d.paperclip}/reviews/state.json`, { signal: AbortSignal.timeout(30_000) })).json()) as any;
     snap.conveyorOn = st.conveyorOn ?? null;
     snap.reviewsRun = st.run ?? null;
+    const queued = (st.prs ?? []).filter((p: any) => p.isInMergeQueue).map((p: any) => `${String(p.repo).split("/")[1]}#${p.number}`);
+    if (queued.length) out.push(`⚠️ Уже в очереди GitHub, вольются сами: ${queued.join(", ")}`);
   } catch (e) { out.push(`✗ Состояние Paperclip: ${String(e).slice(0, 120)}`); }
   out.push(await line("PR-конвейер", () => post(d.paperclip, "/reviews/stop")));
   out.push(await line("Paperclip", () => post(d.paperclip, "/conveyor/power", { on: false })));

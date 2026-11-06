@@ -10,7 +10,7 @@ export type Pr = {
   gate?: Gate; red?: string[]; // from the checks that count, see gateOf; missing = read the overall rollup
   ask?: string; // what Codex wants him to decide, while state is "ask"
 };
-export type Facts = { sensitive: boolean; needsHuman: boolean; ciFix?: boolean };
+export type Facts = { sensitive: boolean; needsHuman: boolean; ciFix?: boolean; github?: boolean };
 /** pass: can merge. approval: only an owner's approval is missing. noise: only a junk check blocks. */
 export type Gate = "pass" | "pending" | "fail" | "approval" | "noise";
 export type Check = { name: string; bucket: string };
@@ -36,7 +36,8 @@ export function gateOf(all: Check[], required: Check[]): { gate: Gate; red: stri
   const red = counted.filter((c) => c.bucket === "fail" || c.bucket === "cancel");
   const real = red.filter((c) => !JUNK.test(c.name) && !APPROVAL.test(c.name));
   const names = red.map((c) => c.name);
-  if (real.length) return { gate: "fail", red: real.map((c) => c.name) };
+  // A red test does not hide what else stands in the way: ⚡ reads this list.
+  if (real.length) return { gate: "fail", red: [...names.filter((n) => !JUNK.test(n)), ...counted.filter((c) => c.bucket === "pending" && SECURITY.test(c.name)).map((c) => c.name)] };
   if (counted.some((c) => c.bucket === "pending" && !JUNK.test(c.name))) return { gate: "pending", red: names };
   if (red.some((c) => APPROVAL.test(c.name))) return { gate: "approval", red: names };
   return { gate: red.length ? "noise" : "pass", red: names };
@@ -55,18 +56,19 @@ const wantsFacts = (pr: Pr) => isReady(pr) || (pr.state === "clean" && pr.mergea
 /** How a PR gets into its base. null: it lands by itself, or by hand on GitHub (a release to main is a merge commit). */
 export function landing(pr: Pr): "queue" | "merge" | null {
   if (pr.repo === ATF || (pr.repo === NEURONET && pr.baseRefName === "staging")) return "queue";
-  if (pr.repo === NEURONET || (SELF_MERGING.has(pr.repo) && !/\[no auto-merge\]/i.test(pr.title))) return null;
+  if (pr.repo === NEURONET || pr.repo === "xsolla/mini-apps" || (pr.repo === AUTOMATIONS && !/\[no auto-merge\]/i.test(pr.title))) return null; // the tag means something only in automations
   return "merge";
 }
 export const canLand = (pr: Pr) => isReady(pr) && !pr.isDraft && gate(pr) !== "approval";
 /** Clean and mergeable, and only XCR stands in the way: 🚀 can never land it, ⚡ can. */
-export const onlyXcr = (pr: Pr) => pr.state === "clean" && pr.mergeable === "MERGEABLE" && gate(pr) === "noise" && !!landing(pr) && !pr.isDraft && !pr.isInMergeQueue;
+export const onlyXcr = (pr: Pr) => pr.state === "clean" && pr.mergeable === "MERGEABLE" && gate(pr) === "noise" && !!landing(pr) && !pr.isDraft && !pr.isInMergeQueue && pr.reviewDecision !== "CHANGES_REQUESTED";
 /** The two cases he allowed: only XCR blocks, or a CI repair with a red test. Never past a red security check. */
-export const canBypass = (pr: Pr, f?: Facts) => onlyXcr(pr) || (!!f?.ciFix && pr.state === "clean" && pr.mergeable === "MERGEABLE" && gate(pr) === "fail" && !!landing(pr) && !pr.isDraft && !pr.red?.some((c) => SECURITY.test(c)));
+export const canBypass = (pr: Pr, f?: Facts) => onlyXcr(pr) || (!!f?.ciFix && pr.state === "clean" && pr.mergeable === "MERGEABLE" && gate(pr) === "fail" && !!landing(pr) && !pr.isDraft
+  && pr.reviewDecision !== "CHANGES_REQUESTED" && !!pr.red && !pr.red.some((c) => SECURITY.test(c) || APPROVAL.test(c))); // an unknown red refuses
 
 /** What is broken for a worker to fix. A worker starts only on his press. */
 export const stuck = (pr: Pr) => pr.paperclip || pr.isInMergeQueue || BUSY_STATES.has(pr.state) || pr.busy ? null
-  : pr.jobFailed && pr.state !== "error" ? "fix" : pr.mergeable === "CONFLICTING" ? "conflict" : gate(pr) === "fail" ? "ci" : null;
+  : pr.jobFailed && pr.state !== "error" && pr.state !== "clean" ? "fix" : pr.mergeable === "CONFLICTING" ? "conflict" : gate(pr) === "fail" ? "ci" : null;
 
 /** What he can press on a PR. Every move is his: nothing lands or starts on its own. */
 export function moves(pr: Pr, waiting: boolean, ns: "u" | "pr"): Btn[] {
@@ -98,13 +100,14 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
   // Every PR of his, xsolla/neuronet too: his standing request of 2026-11-06, made knowing its AGENTS.md rule.
   if (pr.state === "findings" || pr.state === "none" || pr.state === "stale") return [{ do: "reviews" }];
   if (pr.mergeable === "CONFLICTING") return [];
+  const warn = facts?.sensitive ? "\n⚠️ Трогает чувствительное: посмотри глазами." : facts?.needsHuman ? "\n⚠️ На PR метка needs-human." : "";
   if (canBypass(pr, facts)) {
     const why = gate(pr) === "noise" ? "Блокирует только XCR." : "Это починка CI/CD, а красный обязательный тест.";
-    return [{ do: "card", kind: "bypass", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${why} Можно байпас.`, buttons: [{ label: "⚡ Байпас", data: bypassData(pr, "pr"), style: "danger" }] }];
+    return [{ do: "card", kind: "bypass", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${why} Можно байпас.${warn}`, buttons: [{ label: "⚡ Байпас", data: bypassData(pr, "pr"), style: "danger" }] }];
   }
   if (!isReady(pr) || !facts) return []; // waiting for CI, or no facts: no card
-  const warn = facts.sensitive ? "\n⚠️ Трогает чувствительное: посмотри глазами." : facts.needsHuman ? "\n⚠️ На PR метка needs-human." : "";
-  return [{ do: "card", kind: "ready", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${nextStep(pr)}${warn}`, buttons: moves(pr, false, "pr") }];
+  const step = facts.github && !landing(pr) && pr.repo === AUTOMATIONS ? "Сам не вольётся: .github идёт только руками. Вливай на GitHub." : nextStep(pr);
+  return [{ do: "card", kind: "ready", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${step}${warn}`, buttons: moves(pr, false, "pr") }];
 }
 
 const REVIEW: Record<string, string> = {
@@ -120,14 +123,14 @@ export function bucket(pr: Pr): Bucket {
   if (pr.isInMergeQueue) return "queue";
   if (isReady(pr) || onlyXcr(pr)) return "ready";
   if (BUSY_STATES.has(pr.state)) return "work";
-  if (pr.state === "error" || pr.state === "ask" || pr.jobFailed || pr.mergeable === "CONFLICTING" || gate(pr) === "fail") return "stuck";
+  if (pr.state === "error" || pr.state === "ask" || (pr.jobFailed && pr.state !== "clean") || pr.mergeable === "CONFLICTING" || gate(pr) === "fail" || pr.reviewDecision === "CHANGES_REQUESTED") return "stuck";
   return "work";
 }
 const ORDER: Bucket[] = ["ready", "stuck", "work", "queue"];
 const BADGE: Record<Bucket, string> = { ready: "🟢", stuck: "🔴", work: "🔵", queue: "🟡" };
 
 /** The PR list: one button per PR with its number and title. Status and moves live on the PR's own card. */
-export function board(prs: Pr[], when: string, waiting: string[] = []): { text: string; rows: Btn[][]; key: string } {
+export function board(prs: Pr[], when: string, waiting: string[] = [], stale = false): { text: string; rows: Btn[][]; key: string } {
   const count = (b: Bucket) => prs.filter((p) => bucket(p) === b).length;
   const head = prs.length
     ? `📋 <b>Мои PR: ${prs.length}</b>\n${ORDER.map((b) => `${BADGE[b]} ${count(b)}`).join(" · ")}\n\n🟢 готов · 🔴 застрял · 🔵 в работе · 🟡 в очереди\n📂 драфт · ⏳ вольётся сам\n\nНажми на PR: там статус и кнопки.`
@@ -135,13 +138,15 @@ export function board(prs: Pr[], when: string, waiting: string[] = []): { text: 
   const rows: Btn[][] = ORDER.flatMap((b) => prs.filter((p) => bucket(p) === b)).map((p) =>
     [{ label: `${BADGE[bucket(p)]}${p.isDraft ? "📂" : ""}${waiting.includes(p.url) ? "⏳" : ""} ${name(p)} ${short(p.title, 30)}`, data: `u:open:${ref(p)}` }]);
   rows.push([{ label: "🔄 Обновить", data: "u:refresh" }, { label: "🎛 Пульт", data: "u:panel" }]);
-  return { text: `${head}\n\n<i>Обновлено ${when}</i>`, rows, key: head + JSON.stringify(rows) };
+  const warn = stale ? "\n\n⚠️ GitHub не ответил: список старый." : "";
+  return { text: `${head}${warn}\n\n<i>Обновлено ${when}</i>`, rows, key: head + warn + JSON.stringify(rows) };
 }
 
 /** What a PR is waiting for, in one line. What is broken comes first: a pressed 🚀 does not fix it. */
 function hint(pr: Pr, waiting: boolean) {
   const broken = stuck(pr);
   if (pr.isInMergeQueue) return "Стоит в очереди на мерж.";
+  if (pr.busy) return `Сейчас занят: ${pr.busy}.`;
   if (pr.paperclip && !isReady(pr)) return "Этим PR занимается Paperclip.";
   if (pr.state === "error") return "Ревью упало. Жми 🔁 Ревью.";
   if (broken) return `${broken === "conflict" ? "Конфликт с базой" : broken === "ci" ? "Тесты красные" : "Codex не закрыл замечания"}. Жми 🛠 Починить.`;
@@ -153,7 +158,7 @@ function hint(pr: Pr, waiting: boolean) {
   if (pr.state === "fixing" || pr.state === "fixq") return "Codex чинит замечания.";
   if (BUSY_STATES.has(pr.state)) return "Идёт ревью.";
   if (pr.state === "none" || pr.state === "stale" || pr.state === "findings") return "Ревью скоро запустится.";
-  return "Ждём тесты.";
+  return gate(pr) === "pending" ? (pr.ci ? "Ждём тесты." : "Проверок нет: вливай на GitHub.") : phase(pr);
 }
 
 /** One PR opened from the list: what it is, where it stands, one button per move. */
@@ -180,7 +185,7 @@ export type TickDeps = {
   card: (text: string, url: string, buttons?: Btn[]) => Promise<unknown>;
   waiting?: string[];                        // PRs he pressed 🚀 on: they land by themselves, no clean card
   stopped?: () => boolean;                   // /off while this tick runs: no further side effect
-  board?: (prs: Pr[]) => Promise<unknown>;
+  board?: (prs: Pr[], stale: boolean) => Promise<unknown>;
   log: (...a: unknown[]) => void;
 };
 
@@ -190,7 +195,8 @@ export const reviewsOne = (paperclip: string, url: string) =>
 export const reviewsAll = (paperclip: string) => fetch(`${paperclip}/reviews/run`, { method: "POST", headers: WEB, body: "{}" });
 
 const gates = new Map<string, { head: string; ci: string | null; gate: Gate; red: string[] }>();
-const parse = (r: { out: string }): Check[] | null => { try { return JSON.parse(r.out); } catch { return null; } };
+const parseJson = (r: { out: string }) => { try { return JSON.parse(r.out); } catch { return null; } };
+const parse = (r: { out: string }): Check[] | null => parseJson(r);
 
 /** Open PRs with their real gate. Settled answers are kept per head; a pending one is read again. fresh: before anything lands, read all. */
 export async function openPrs(paperclip: string, sh: TickDeps["sh"], fresh = false) {
@@ -202,8 +208,9 @@ export async function openPrs(paperclip: string, sh: TickDeps["sh"], fresh = fal
     const old = gates.get(pr.url);
     if (!fresh && old && old.head === pr.head && old.ci === pr.ci && old.gate !== "pending") return void Object.assign(pr, { gate: old.gate, red: old.red });
     const [a, b] = await Promise.all([sh(["gh", "pr", "checks", pr.url, "--json", "name,bucket"]), sh(["gh", "pr", "checks", pr.url, "--required", "--json", "name,bucket"])]);
-    const all = parse(a), required = parse(b);
-    if (!all || (!required?.length && pr.ci !== "SUCCESS")) return; // unknown or not reported yet: the rollup never says green early
+    const all = parse(a), required = parse(b), none = /no required checks/i.test(b.out);
+    if (fresh && !all) return void (pr.gate = "pending"); // about to land on it: unknown is not green
+    if (!all || (!required?.length && !none && pr.ci !== "SUCCESS")) return; // unknown or not reported yet: the rollup never says green early
     Object.assign(pr, gateOf(all, required ?? []));
     gates.set(pr.url, { head: pr.head, ci: pr.ci, gate: pr.gate!, red: pr.red! });
   }));
@@ -212,12 +219,13 @@ export async function openPrs(paperclip: string, sh: TickDeps["sh"], fresh = fal
 
 export async function facts(pr: Pr, sh: TickDeps["sh"]): Promise<Facts | undefined> {
   const r = await sh(["gh", "pr", "view", pr.url, "--json", "labels,files"]);
-  if (r.code !== 0) return undefined; // fail closed: no facts, no card
-  const j = JSON.parse(r.out);
+  const j = r.code === 0 ? parseJson(r) : null;
+  if (!j?.files) return undefined; // fail closed: no facts, no card
   return {
     sensitive: j.files.some((f: { path: string }) => SENSITIVE.test(f.path)),
     needsHuman: j.labels.some((l: { name: string }) => l.name === "needs-human"),
     ciFix: j.files.length > 0 && j.files.every((f: { path: string }) => CI_PATH.test(f.path)),
+    github: j.files.some((f: { path: string }) => f.path.startsWith(".github/")),
   };
 }
 
@@ -229,20 +237,21 @@ export async function enqueue(pr: Pr, id: string, sh: TickDeps["sh"]) {
 
 export async function tick(d: TickDeps) {
   const { prs, error } = await openPrs(d.paperclip, d.sh);
-  if (error) d.log("reviews state:", error); // the list is the last good copy, safe to act on
+  if (error) d.log("reviews state:", error); // the list is the last good copy: fine for cards, not for landing
+  if (error && !prs.length) return; // an empty failed read says nothing about any PR
   for (const pr of prs) {
     if (d.stopped?.()) return;
     d.seen[pr.url] = (d.seen[pr.url] ?? []).filter((k) => k.endsWith(`@${pr.head}`));
     const f = wantsFacts(pr) ? await facts(pr, d.sh) : undefined;
     for (const a of decide(pr, f)) {
       const key = `${a.do === "card" ? a.kind : a.do}@${pr.head}`;
-      if (d.stopped?.() || d.seen[pr.url]?.includes(key) || (a.do === "card" && d.waiting?.includes(pr.url))) continue;
+      if (d.stopped?.() || d.seen[pr.url]?.includes(key) || (a.do === "card" && a.kind !== "bypass" && d.waiting?.includes(pr.url))) continue;
       if (a.do === "card") await d.card(a.text, pr.url, a.buttons);
-      else await reviewsOne(d.paperclip, pr.url);
+      else if (!(await reviewsOne(d.paperclip, pr.url)).ok) continue;
       (d.seen[pr.url] ??= []).push(key); // after the send: a failed one is tried again next tick
     }
   }
   const open = new Set(prs.map((p) => p.url));
   for (const url of Object.keys(d.seen)) if (!open.has(url)) delete d.seen[url];
-  await d.board?.(prs);
+  await d.board?.(prs, !!error);
 }

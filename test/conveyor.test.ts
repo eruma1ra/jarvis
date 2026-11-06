@@ -80,7 +80,8 @@ test("gate drives the decision: approval is a card, red says nothing, junk and C
   expect((decide(pr(atf), facts)[0] as any).text).toContain("апрув CODEOWNER");
   expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "pass" }), facts)).toEqual([QUEUE]);
   expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "noise" }), facts)).toEqual(["card:bypass:⚡ Байпас"]);
-  expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "fail" }), { ...facts, ciFix: true })).toEqual(["card:bypass:⚡ Байпас"]);
+  expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "fail", red: ["lint"] }), { ...facts, ciFix: true })).toEqual(["card:bypass:⚡ Байпас"]);
+  expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "fail" }), { ...facts, ciFix: true })).toEqual([]); // an unknown red refuses
   expect(kinds(pr({ ...NN, ci: "FAILURE", gate: "fail" }), facts)).toEqual([]);
   expect(kinds(pr({ ...NN, ci: "PENDING", gate: "pending" }), facts)).toEqual([]);
   expect(bucket(pr(atf))).toBe("ready");
@@ -209,4 +210,18 @@ test("⚡ only where he allowed it, never past a red security check, and the lis
   expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint"] }), { ...fix, ciFix: false })).toBe(false);
   expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint"] }))).toBe(false);
   expect(canBypass(pr({ ...NN, gate: "fail", red: ["Secret scan"] }), fix)).toBe(false);
+});
+
+test("what a PR is really waiting on: approvals and scans stay visible, tags mean something only where they work", () => {
+  const c = (name: string, bucket: string) => ({ name, bucket });
+  expect(gateOf([c("lint", "fail"), c("Secret scan", "pending")], [c("lint", "")]).red).toEqual(["lint", "Secret scan"]);
+  expect(gateOf([c("lint", "fail"), c("Code WorkType review", "fail")], [c("lint", ""), c("Code WorkType review", "")]).red).toEqual(["lint", "Code WorkType review"]);
+  expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint", "Code WorkType review"] }), { sensitive: false, needsHuman: false, ciFix: true })).toBe(false);
+  expect(canBypass(pr({ ...NN, gate: "noise", reviewDecision: "CHANGES_REQUESTED" }))).toBe(false);
+  expect(moves(pr({ repo: "xsolla/mini-apps", title: "[no auto-merge] x" }), false, "u").map((b) => b.label)).toEqual([]);
+  expect(bucket(pr({ ...NN, reviewDecision: "CHANGES_REQUESTED" }))).toBe("stuck");
+  expect(bucket(pr({ ...NN, jobFailed: true }))).toBe("ready");
+  expect(prCard(pr({ ...NN, state: "clean", ci: null, gate: undefined }), false, "12:00").text).toContain("Проверок нет");
+  const github = { sensitive: true, needsHuman: false, github: true };
+  expect(decide(pr({ repo: "xsolla/neuronet-automations", title: "t" }), github)[0]).toMatchObject({ do: "card", text: expect.stringContaining("Сам не вольётся") });
 });

@@ -33,6 +33,7 @@ test("bash table", () => {
     ["gh pr comment 12 --body hi", "card"],
     ["gh pr review 12 --approve", "card"],
     ["gh issue comment 3 -b x", "card"],
+    ["gh pr edit 3 --title x", "card"],
     // what a clever command looks like
     ["command gh pr ready 12", "deny"],
     ["(gh pr ready 12)", "deny"],

@@ -242,7 +242,7 @@ test("list buttons: restart from the list, 🚀 on an unready PR waits instead o
 test("a ready PR goes to the queue only on the press, and merges with the head pinned", async () => {
   const q = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", baseRefName: "staging", state: "clean", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 2, head: "abc" };
   const m = { ...q, url: "https://github.com/xsolla/neuronet-automations/pull/2", repo: "xsolla/neuronet-automations", number: 2, title: "[no auto-merge] t" };
-  h = harness({ prs: [q, m], sh: async () => ({ code: 0, out: "PR_ID\n" }) });
+  h = harness({ prs: [q, m], sh: async (c) => ({ code: 0, out: c.includes("checks") ? "[]" : "PR_ID\n" }) });
   await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet#1"));
   await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet-automations#2"));
   await h.settle();
@@ -282,7 +282,7 @@ test("list to card and back: a press opens the PR, an action stays on it, the ti
 test("🚀 lands by itself once ready, says so once, and never while off", async () => {
   const q: any = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "running", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 1, baseRefName: "staging", head: "abc", isDraft: true, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null };
   const calls: string[][] = [];
-  h = harness({ prs: [q], sh: async (c) => { calls.push(c); return { code: c.includes("checks") ? 1 : 0, out: c.includes("labels,files") ? `{"labels":[],"files":[]}` : "PR_ID" }; } });
+  h = harness({ prs: [q], sh: async (c) => { calls.push(c); return { code: c.includes("checks") ? 1 : 0, out: c.includes("labels,files") ? `{"labels":[],"files":[]}` : c.includes("checks") ? "[]" : "PR_ID" }; } });
   await h.app.onUpdate(h.tg.press("u:land:xsolla/neuronet#1"));
   await h.settle();
   expect(calls.some((c) => c.join(" ") === `gh pr ready ${q.url}`)).toBe(true);
@@ -856,4 +856,64 @@ test("the pinned Jira list holds still while he reads a section, and Обнов�
   await h.app.onUpdate(h.tg.press("j:refresh"));
   expect(toastOf()).toContain("Читаю Jira");
   expect(JSON.stringify(h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p.reply_markup)).toContain("🗂 Всё остальное · 2");
+});
+
+test("/off wins from the moment it is pressed: a press in flight stops, the 🔴 button goes first, odd spellings never reach an agent", async () => {
+  const q = { ...clean, ci: "SUCCESS", head: "fly123" };
+  const calls: string[][] = [];
+  let hold = () => {};
+  const gate = new Promise<void>((r) => (hold = r));
+  h = harness({ prs: [q], sh: async (c) => { calls.push(c); if (c.includes("checks")) await gate; return { code: 0, out: c.includes("checks") ? "[]" : "PR_ID" }; } });
+  const press = h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet#1"));
+  await Bun.sleep(10);
+  await h.app.onUpdate(h.tg.text("/OFF сейчас"));
+  hold();
+  await press;
+  await h.settle();
+  expect(calls.some((c) => c.includes("graphql"))).toBe(false);
+  expect(h.q.started.length).toBe(0);
+  expect(h.state.off).not.toBeNull();
+  expect(h.tg.calls.filter((c) => c.method === "answerCallbackQuery").at(-1).p.text).toContain("Выключено");
+});
+
+test("✖️ works while off and tells the truth; a wish is pinned to its base; a closed PR drops its wish with a line", async () => {
+  const q = { ...clean, ci: "SUCCESS", head: "wish12", baseRefName: "staging" };
+  const url = q.url;
+  const gone = "https://github.com/xsolla/neuronet/pull/9";
+  h = harness({ prs: [{ ...q, baseRefName: "main" }], state: { whenReady: { [url]: "staging", [gone]: "staging" } },
+    sh: async (c) => ({ code: 0, out: c.includes("checks") ? "[]" : c.includes(".state") ? "MERGED" : "PR_ID" }) });
+  await h.app.tickOnce();
+  expect(h.state.whenReady).toEqual({});
+  const said = h.tg.sent(topics.pr).join("\n");
+  expect(said).toContain("Цель PR сменилась");
+  expect(said).toContain("PR уже не открыт");
+  h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
+  h.state.whenReady = { [url]: "staging" };
+  await h.app.onUpdate(h.tg.press("u:unland:xsolla/neuronet#1"));
+  expect(h.state.whenReady).toEqual({});
+  await h.app.onUpdate(h.tg.press("pr:unland:xsolla/neuronet#1"));
+  expect(toastOf()).toContain("Уже ушёл");
+});
+
+test("a landing never rests on a stale list or unread checks", async () => {
+  const q = { ...clean, ci: "SUCCESS", head: "old123" };
+  const calls: string[][] = [];
+  h = harness({ prs: [q], sh: async (c) => { calls.push(c); return { code: 1, out: "boom" }; } });
+  await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet#1"));
+  expect(toastOf()).toContain("Вольётся");
+  expect(calls.some((c) => c.includes("graphql") || c.includes("merge"))).toBe(false);
+});
+
+test("🛠 obeys the lock and starts one worker", async () => {
+  const q = { ...clean, ci: "SUCCESS", mergeable: "CONFLICTING", head: "fix123", number: 123, url: "https://github.com/xsolla/neuronet/pull/123" };
+  const peers = JSON.stringify([{ name: "Чат", status: "idle", sessionId: "chat" }]);
+  let touched = "git push # работа над #123";
+  h = harness({ prs: [q], said: (id) => (id === "chat" ? touched : ""), sh: async (c) => ({ code: 0, out: c.includes("agents") ? peers : "[]" }) });
+  await h.app.onUpdate(h.tg.press("pr:fix:xsolla/neuronet#123"));
+  expect(toastOf()).toContain("уже работает «Чат»");
+  expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(0);
+  touched = "";
+  await h.app.onUpdate(h.tg.press("pr:fix:xsolla/neuronet#123"));
+  await h.settle();
+  expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(1);
 });

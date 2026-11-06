@@ -125,8 +125,9 @@ const tickets = (cfg: Config) => async () => {
 
 async function cronSession(cfg: Config, prompt: string, allowed: (input: any) => boolean, tool = "mcp__neuronet__neuronet_cron", got?: (response: unknown) => void) {
     let text = "";
+    const ac = new AbortController(), limit = setTimeout(() => ac.abort(), 180_000); // /off waits behind this session in the chain
     for await (const m of query({ prompt, options: {
-      model: "claude-haiku-5-5", cwd: HOME, env: { ...env(cfg), JARVIS_SESSION: "1" }, pathToClaudeCodeExecutable: claudeBinary(),
+      abortController: ac, model: "claude-haiku-5-5", cwd: HOME, env: { ...env(cfg), JARVIS_SESSION: "1" }, pathToClaudeCodeExecutable: claudeBinary(),
       settingSources: [], strictMcpConfig: true, mcpServers: { neuronet: { type: "http", url: NEURONET_MCP } },
       tools: ["ToolSearch"], allowedTools: ["ToolSearch", tool], permissionMode: "dontAsk",
       hooks: {
@@ -136,6 +137,7 @@ async function cronSession(cfg: Config, prompt: string, allowed: (input: any) =>
         PostToolUse: [{ matcher: tool, hooks: [async (i: any) => { got?.(i.tool_response); return {}; }] }],
       },
     } }) as AsyncIterable<any>) if (m.type === "result") text = m.subtype === "success" ? m.result : `error: ${m.errors?.join("; ")}`;
+    clearTimeout(limit);
     return text;
 }
 

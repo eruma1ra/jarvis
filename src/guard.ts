@@ -18,7 +18,7 @@ const HIS_BUTTON = ghPr("merge|ready|close|reopen");
 const OPEN_PR = ghPr("create|new");
 const PR_API = /enqueuePullRequest|enablePullRequestAutoMerge|mergePullRequest|markPullRequestReadyForReview|createPullRequest|mergeBranch|\/pulls\/\d+\/merge\b|\/merges\b/;
 const PR_REST = /\bapi\b.*\/pulls\b.*(?:-X\s*POST|--method\s+POST|\s-[fF]\s|--field|--raw-field|--input)|\bcurl\b.*api\.github\.com.*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request|\s-d\s|--data)/;
-const COMMENT = new RegExp(String.raw`\bgh${FLAGS}\s+(pr\s+comment|pr\s+review|issue\s+(?:comment|create|close|edit))\b(?:\s+(\S+))?`);
+const COMMENT = new RegExp(String.raw`\bgh${FLAGS}\s+(pr\s+comment|pr\s+review|pr\s+edit|issue\s+(?:comment|create|close|edit))\b(?:\s+(\S+))?`); // pr edit: a title is a merge switch in automations
 const API_WRITE = /\bapi\b(?!\s+graphql\b).*(?:\s-f|--field|--raw-field|--input|(?:-X|--method)[=\s]*(?:POST|PUT|PATCH|DELETE))|\bapi\b.*\bgraphql\b.*\bmutation\b/i;
 // Only the service starts agents: a session starting one is a session /off cannot reach.
 const STARTS_AGENT = new RegExp(String.raw`(?:^|[\s;&|/])(?:claude|codex)${FLAGS}\s+(?:-p\b|--print\b|e\b|exec\b|resume\b|agents\b|respawn\b|queue\b|mcp\b)|\blaunchctl\b|\bcrontab\b|\bnohup\b`);

@@ -14,6 +14,7 @@ export type SessionDeps = {
   recs: () => Record<string, Rec>; save: () => void; env: () => Record<string, string>;
   claudePath?: string; model: string; briefDir: string; idleMs: number; tools: (rec: Rec) => Options["mcpServers"]; log: (...a: unknown[]) => void;
   lockedBy?: (rec: Rec, keys: string[]) => Promise<string | undefined>; // a live session already on one of these tickets
+  off?: () => boolean; // the one door every start goes through
 };
 
 // Shells and browsers that run past the guard: a session uses Bash, where the guard, the hooks and the gh shim all stand.
@@ -133,6 +134,7 @@ export function sessions(d: SessionDeps) {
   }
 
   function send(rec: Rec, text: string) {
+    if (d.off?.()) return;
     rec.busy = true; rec.closed = false; d.save();
     const l = live.get(rec.key) ?? start(rec);
     clearTimeout(l.idle);

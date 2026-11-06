@@ -11,8 +11,8 @@ import type { Tg } from "./tg";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; factory?: number };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; known: Record<string, string>; board?: { id: number; key: string }; alerts: Record<string, number> };
-export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, known: {}, alerts: {} });
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; board?: { id: number; key: string }; alerts: Record<string, number> };
+export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
 /** Rows of an alert-watch summary that still need someone. */
 export const activeAlerts = (summary: string) =>
@@ -214,8 +214,7 @@ export function createApp(d: AppDeps) {
     if (state.off) return void (await toast("Выключено"));
     const result = await act(what!, url);
     await toast(result);
-    await tg.send(t.pr, `${result}\n${url}`);
-    await tg.call("editMessageReplyMarkup", { chat_id: chat(), message_id: msg, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+    await tg.call("editMessageReplyMarkup", { chat_id: chat(), message_id: msg, reply_markup: { inline_keyboard: [[{ text: result.slice(0, 60), url }]] } }).catch(() => {});
   }
 
   async function onUpdate(u: any) {
@@ -243,9 +242,8 @@ export function createApp(d: AppDeps) {
   async function tickOnce() {
     if (state.off) return;
     await tick({
-      paperclip: d.paperclip, sh: d.sh, seen: state.seen, known: state.known, log, worker, board: liveBoard,
+      paperclip: d.paperclip, sh: d.sh, seen: state.seen, log, worker, board: liveBoard,
       card: (text, url, b) => tg.send(t.pr, text, [[...(b ? [b] : []), { label: "🌐 Открыть", url }]], { html: true }),
-      report: (text) => tg.send(t.pr, text),
     });
     save();
   }

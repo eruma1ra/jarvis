@@ -1,5 +1,5 @@
 // PR conveyor. decide() and board() are pure; tick() turns the answers into actions. Quiet by design:
-// reviews and fixes run in the background, a message goes out only when a PR is ready or needs him.
+// reviews and fixes run in the background. The only message is "this PR is clean". Everything else lives in the list.
 export type Pr = {
   url: string; repo: string; number: number; title: string; isDraft: boolean; isInMergeQueue: boolean;
   mergeable: string; ci: string | null; reviewDecision: string | null; baseRefName: string; head: string;
@@ -43,11 +43,10 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
   if (pr.state === "findings" || pr.state === "none" || pr.state === "stale") return [{ do: "reviews" }];
   if (pr.mergeable === "CONFLICTING") return [{ do: "worker", kind: "conflict" }];
   if (pr.ci && RED.has(pr.ci)) return [{ do: "worker", kind: "ci" }];
-  if (pr.state === "ask") return [{ do: "card", kind: "ask", text: `🙋 <b>Нужно твоё решение</b>\n${link(pr)} ${esc(short(pr.title, 80))}\nВ комментариях вопрос к тебе.` }];
   if (!isReady(pr) || !facts) return []; // waiting for CI, or no facts: no card
   const step = nextStep(pr);
   const warn = facts.sensitive ? "\n⚠️ Трогает чувствительное: посмотри глазами." : facts.needsHuman ? "\n⚠️ На PR метка needs-human." : "";
-  const text = `✅ <b>PR чистый</b>\n${link(pr)} ${esc(short(pr.title, 80))}\nРевью чистое, CI зелёный. ${step.what}${warn}`;
+  const text = `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${step.what}${warn}`;
   return [{ do: "card", kind: "ready", text, ...(step.verb ? { button: { label: step.label!, data: `pr:${step.verb}:${ref(pr)}` } } : {}) }];
 }
 
@@ -96,9 +95,7 @@ export type TickDeps = {
   paperclip: string;
   sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
   seen: Record<string, string[]>;            // url -> `${kind}@${head}` already done, one per PR head
-  known: Record<string, string>;             // url -> title of PRs seen open last tick
   card: (text: string, url: string, button?: Btn) => Promise<unknown>;
-  report: (text: string) => Promise<unknown>;
   worker: (pr: Pr, kind: string) => Promise<unknown>;
   board?: (prs: Pr[]) => Promise<unknown>;
   log: (...a: unknown[]) => void;
@@ -149,13 +146,6 @@ export async function tick(d: TickDeps) {
     }
   }
   const open = new Set(prs.map((p) => p.url));
-  for (const [url, title] of Object.entries(d.known)) {
-    if (open.has(url)) continue;
-    const r = await d.sh(["gh", "pr", "view", url, "--json", "state", "-q", ".state"]);
-    await d.report(`${r.out.trim() === "MERGED" ? "🎉 Влит" : "Закрыт"}: ${title}\n${url}`);
-    delete d.known[url];
-    delete d.seen[url];
-  }
-  for (const pr of prs) d.known[pr.url] = pr.title;
+  for (const url of Object.keys(d.seen)) if (!open.has(url)) delete d.seen[url];
   await d.board?.(prs);
 }

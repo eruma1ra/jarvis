@@ -240,9 +240,10 @@ test("a ready PR goes to the queue only on the press, and merges with the head p
   await h.app.onUpdate(h.tg.press("pr:queue:xsolla/neuronet#1"));
   await h.app.onUpdate(h.tg.press("pr:merge:xsolla/neuronet-automations#2"));
   await h.settle();
-  const texts = h.tg.sent(topics.pr);
-  expect(texts[0]).toContain("В очереди");
-  expect(texts[1]).toContain("Влит");
+  expect(h.tg.sent(topics.pr)).toEqual([]);
+  const toasts = h.tg.calls.filter((c) => c.method === "answerCallbackQuery").map((c) => c.p.text);
+  expect(toasts[0]).toContain("В очереди");
+  expect(toasts[1]).toContain("Влит");
 });
 
 test("alerts: only active rows, once per signature, nothing while off", async () => {

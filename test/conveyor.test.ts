@@ -30,7 +30,7 @@ test("decide table: quiet unless a PR is ready or needs him", () => {
     [{ state: "clean", ci: null }, undefined, []],
     [{ state: "clean", mergeable: "UNKNOWN" }, undefined, []],
     [{ state: "error" }, undefined, []],
-    [{ state: "ask" }, undefined, ["card:ask"]],
+    [{ state: "ask" }, undefined, []],
     [{ ...NN }, undefined, []], // no facts, no card
     [{ ...NN }, facts, [QUEUE]],
     [{ ...NN }, { ...facts, sensitive: true }, [QUEUE]],
@@ -82,7 +82,7 @@ test("board: link and status per PR, open and restart buttons, the next step on 
   expect(board(many, "12:00").text.length).toBeLessThan(4096);
 });
 
-test("tick: one action per head, a new head resets, no status chatter, the list refreshes, closed PR is reported", async () => {
+test("tick: one action per head, a new head resets, no chatter at all, the list refreshes", async () => {
   const hits: string[] = [];
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (r) => {
     const u = new URL(r.url);
@@ -91,22 +91,21 @@ test("tick: one action per head, a new head resets, no status chatter, the list 
     return Response.json({ ok: true });
   } });
   let list: Pr[] = [pr({ state: "none", ...NN, url: "u1" }), pr({ state: "none", url: "u2" }), pr({ state: "findings", title: "x (AIF-7)", url: "u3" })];
-  const cards: string[] = [], reports: string[] = [], boards: number[] = [];
+  const cards: string[] = [], boards: number[] = [];
   const d = {
-    paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, known: {}, log() {},
-    sh: async (c: string[]) => ({ code: 0, out: c.includes("state") ? "MERGED\n" : "{}" }),
-    card: async (t: string) => cards.push(t), report: async (t: string) => reports.push(t), worker: async () => {},
+    paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, log() {},
+    sh: async () => ({ code: 0, out: "{}" }),
+    card: async (t: string) => cards.push(t), worker: async () => {},
     board: async (p: Pr[]) => boards.push(p.length),
   };
   await tick(d); await tick(d);
   expect(cards.length).toBe(0);
   expect(hits).toEqual([`/reviews/one {"urls":["u1"]}`, `/reviews/one {"urls":["u2"]}`]); // the AIF PR is Paperclip's
-  expect(reports).toEqual([]);
   expect(boards).toEqual([3, 3]);
   list = [pr({ state: "none", ...NN, url: "u1", head: "def" })];
   await tick(d);
   expect(hits.length).toBe(3);
-  expect(reports.some((r) => r.includes("Влит"))).toBe(true);
+  expect(Object.keys(d.seen)).toEqual(["u1"]);
   srv.stop(true);
 });
 
@@ -114,9 +113,9 @@ test("tick: facts failure never queues", async () => {
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ prs: [pr(NN)] }) });
   const calls: string[][] = [];
   await tick({
-    paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, known: {}, log() {},
+    paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, log() {},
     sh: async (c) => { calls.push(c); return { code: 1, out: "boom" }; },
-    card: async () => {}, report: async () => {}, worker: async () => {},
+    card: async () => {}, worker: async () => {},
   });
   expect(calls.some((c) => c.includes("graphql"))).toBe(false);
   srv.stop(true);

@@ -34,12 +34,12 @@ const OWN_DENY: Verdict = { action: "deny", reason: "Свою службу и е
 const SETTINGS = /\.claude\/(?:settings|hooks\/)/; // the Инфра agent may change them, on his press
 const WRITES_FILE = /(?<![\d&])>|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btouch\b/;
 const PUSH_PROTECTED = /\bgit(?:\s+-\S+(?:\s+\S+)?)*\s+push\b[^;&|]*(?:\s\+?(?:\S*:)?\+?(?:refs\/heads\/)?(?:main|staging|develop)(?:\s|$)|--all\b|--mirror\b)/;
-const BROWSER_ACT = /\.click\(|\.press\(|\.fill\(|\.dblclick\(|\.type\(|keyboard\.|mouse\.|dispatchEvent|\b(?:POST|PUT|PATCH|DELETE)\b|[mM]ethod\W+(?:post|put|patch|delete)\b/;
+const BROWSER_ACT = /\.click\(|\.press\(|\.fill\(|\.dblclick\(|\.type\(|keyboard\.|mouse\.|dispatchEvent|\.cdp\(|\b(?:POST|PUT|PATCH|DELETE)\b|[mM]ethod\W+(?:post|put|patch|delete)\b/;
 const HIS_TELEGRAM = /Profile 3|telegram/i;
 // One press, one ticket: the card shows exactly what will be closed and what will be said.
 const CLOSE_ONE = /^\s*\S*jira-done\.sh\s+([A-Z][A-Z0-9]+-\d+)\s+("[^"$`\\]*"|'[^']*')\s*$/;
 // A job handed to the Neuronet gateway runs with its own tools, so a write there is a write in his name.
-const WRITE_WORDS = /\b(post|send|reply|comment|close|resolve|transition|set|move|update|edit|merge|assign|reassign|grant|deploy|publish|notify|delete|revoke|approve|run|rerun|start|trigger|wake|schedule|place|order|create (?:a |the )?(?:ticket|issue|pr|pull request|cron))\b|отправ|напиши|закр[оы]|заведи|влей|выдай|ответь в|сообщи|опубликуй|перешли|удали|одобри|перевед|обнови|постав|созд[аы]|запуст|добавь/i;
+const WRITE_WORDS = /\b(post|send|reply|comment|close|resolve|transition|set|move|update|edit|change|mark|add|label|link|archive|merge|assign|reassign|grant|deploy|publish|notify|delete|revoke|approve|run|rerun|restart|start|enable|disable|trigger|wake|schedule|place|order|create (?:a |the )?(?:ticket|issue|pr|pull request|cron))\b|отправ|напиши|закр[оы]|заведи|влей|выдай|ответь в|сообщи|опубликуй|перешли|удали|одобри|перевед|обнови|постав|созд[аы]|запуст|добавь|помен|измени|включи|выключи|закажи/i;
 const READ_ONLY = "READ ONLY"; // a job without this mark is a card: the door stays shut by default
 const NEURONET_WRITE = /^(create|update|delete|place|order|run|wake|trigger|cancel|start|stop|set|add|remove|deploy|enable|disable|mail_send)/;
 

@@ -99,6 +99,7 @@ export function sessions(d: SessionDeps) {
     if (m.type === "assistant") {
       const t = m.message.content.findLast?.((b: any) => b.type === "tool_use");
       if (t) l.tool = t.name;
+      if (!l.aborted && !rec.busy) { rec.busy = true; d.save(); } // a background task woke the session: the panel must not say idle
       return;
     }
     if (m.type !== "result" || l.aborted) return;

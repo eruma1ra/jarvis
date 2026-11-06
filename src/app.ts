@@ -92,14 +92,14 @@ export function createApp(d: AppDeps) {
   const LIVE = new Set(["busy", "waiting"]);
   const UNREAD = "чаты не прочитались"; // what cannot be read counts as held, never as free
   const keysIn = (text: string) => text.match(/\b[A-Z][A-Z0-9]+-\d+\b|#\d{2,}/g) ?? [];
-  const named = (keys: string[]) => new RegExp(`(?:${keys.join("|")})(?!\\d)`);
+  const named = (keys: string[]) => new RegExp(`(?:${keys.join("|")})(?!\\d)`, "i"); // branches carry the key in lower case
   /** A session on the same ticket or PR: an open task by its title, a live chat by its name or by what it touched lately. His chats rarely carry the key in the name.
    *  Our own sessions hold a ticket only as a task: a coordinator that named it must not block the task it started. */
   async function sameWork(text: string, self?: string) {
     const keys = keysIn(text);
     if (!keys.length) return undefined;
     const key = named(keys);
-    const task = Object.values(state.sessions).find((r) => r.kind === "task" && !r.closed && r.sessionId !== self && key.test(r.title));
+    const task = Object.values(state.sessions).find((r) => r.kind === "task" && !r.closed && r.sessionId !== self && (key.test(r.title) || (!!r.sessionId && key.test(d.said?.(r.sessionId) ?? ""))));
     if (task) return { name: task.title };
     const list = await peers();
     if (!list) return { name: UNREAD };
@@ -110,7 +110,7 @@ export function createApp(d: AppDeps) {
   /** His fuse: a ticket he or another session is on is not changed from here. Only projects he has tickets in: UTF-8 looks like a key too. */
   async function lockedBy(rec: Rec, keys: string[]) {
     const projects = new Set((state.ticketList ?? []).map((x) => x.key.split("-")[0]));
-    const mine = keys.filter((k) => projects.has(k.split("-")[0]));
+    const mine = projects.size ? keys.filter((k) => projects.has(k.split("-")[0])) : keys; // no list yet: every key counts
     return mine.length ? (await sameWork(mine.join(" "), rec.sessionId))?.name : undefined;
   }
 
@@ -127,7 +127,7 @@ export function createApp(d: AppDeps) {
     return by;
   }
 
-  async function startTask(a: { title: string; repo: string; prompt: string; pr?: string }) {
+  async function startTask(a: { title: string; repo: string; prompt: string; pr?: string; goal?: string }) {
     if (isOff()) throw new Error("Выключено");
     const cwd = resolve(d.jobDir, a.repo);
     if (!cwd.startsWith(`${d.jobDir}/`) || !existsSync(cwd)) throw new Error(`Нет такой папки в ${d.jobDir}: ${a.repo}`);
@@ -137,7 +137,8 @@ export function createApp(d: AppDeps) {
     const thread: number = topic.message_thread_id;
     const rec: Rec = { key: String(thread), thread, title: a.title, cwd, kind: "task", busy: false, ...(a.pr ? { pr: a.pr } : {}) };
     state.sessions[rec.key] = rec;
-    sessions.send(rec, `${a.prompt}\n\nРабочая папка: ${cwd}/.worktrees/${slug(a.title, `task-${thread}`)}`);
+    const job = `${a.prompt}\n\nРабочая папка: ${cwd}/.worktrees/${slug(a.title, `task-${thread}`)}`;
+    sessions.send(rec, a.goal ? `/goal ${job}\n\nГотово, только когда: ${a.goal}. Работу приняли субагенты-проверяющие, а не ты сам.` : job); // Anton's night task: it cannot hand in the goal until the checkers accept it
     return rec;
   }
 
@@ -163,7 +164,7 @@ export function createApp(d: AppDeps) {
       return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post] }) };
     }
     const start = tool("start_task", "Завести задачу: своя тема и своя сессия. repo = папка в ~/Documents/Job.",
-      { title: z.string(), repo: z.string(), prompt: z.string() },
+      { title: z.string(), repo: z.string(), prompt: z.string(), goal: z.string().optional().describe("Для долгой задачи, например на ночь: условие, которое можно проверить. Сессия не закончит, пока оно не выполнено.") },
       async (a) => {
         const busy = await sameWork(`${a.title} ${a.prompt}`, rec.sessionId);
         if (busy) return ok(`Не завёл: над этим уже работает сессия «${busy.name}». Скажи об этом Элимиру.`);
@@ -391,7 +392,7 @@ export function createApp(d: AppDeps) {
 
   async function route(m: any) {
     const thread: number | undefined = m.is_topic_message ? m.message_thread_id : undefined;
-    const text = (m.text ?? m.caption ?? "").trim();
+    const text = (m.text ?? m.caption ?? "").trim().replace(/^\/goal@\w+/, "/goal"); // the bot menu adds its name
     if (!text) { if (MEDIA.some((k) => m[k])) await tg.send(thread, "Пока понимаю только текст."); return; }
     if (isOff()) return void (await tg.send(thread, "Выключено. /on включает."));
     if (cards.reply(thread, text)) return;
@@ -588,10 +589,10 @@ export function createApp(d: AppDeps) {
     const [date, hour] = now.toLocaleString("sv-SE", { timeZone: "Asia/Vladivostok" }).split(" ");
     const h = Number(hour!.slice(0, 2));
     if (h < SWEEP[0]! || state.sweep === `${date} ${h >= SWEEP[1]! ? 2 : 1}`) return;
-    state.sweep = `${date} ${h >= SWEEP[1]! ? 2 : 1}`;
-    save();
     const rows = sweepRows(state.ticketList ?? []);
     if (rows.length) await tg.send(t[jira.id], "🎫 Пора обойти тикеты: что можно закрыть, что добить.", rows);
+    state.sweep = `${date} ${h >= SWEEP[1]! ? 2 : 1}`; // after the send: a failed card comes again
+    save();
   }
 
   /** Every 15 min: the list in the Jira topic, and a card with a start button for each new ticket. Nothing starts until he presses.
@@ -636,7 +637,8 @@ export function createApp(d: AppDeps) {
       await tg.send(r.thread, "Служба перезапустилась посреди работы.", [[{ label: "▶️ Продолжить", data: `s:${r.key}`, style: "success" }]]);
     }
     save();
-    for (const u of backlog.filter(isSwitch)) await onUpdate(u);
+    const last = backlog.filter(isSwitch).at(-1); // his last word on the switch is the one that counts
+    if (last) await onUpdate(last);
     await chain;
     for (const u of backlog.filter((x) => !isSwitch(x))) await onUpdate(u).catch((e) => log("update", String(e)));
   }

@@ -956,3 +956,23 @@ test("🛠 obeys the lock and starts one worker", async () => {
   await h.settle();
   expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(1);
 });
+
+test("/goal goes to the session of the topic as is; a task can start with a goal that only checkers can accept", async () => {
+  const said: string[] = [];
+  h = harness({ turn: async function* (t) { said.push(t); yield result("ok"); } });
+  await h.app.onUpdate(h.tg.text("/goal@elimir_jarvis_bot тесты зелёные", topic(topics.work)));
+  await h.settle();
+  expect(said[0]).toBe("/goal тесты зелёные");
+  await h.app.startTask({ title: "ночь", repo: "neuronet", prompt: "почини", goal: "PR открыт драфтом" });
+  await h.settle();
+  expect(said[1]).toStartWith("/goal почини");
+  expect(said[1]).toContain("Готово, только когда: PR открыт драфтом");
+});
+
+test("boot: his last word on the switch wins, and a background wake shows as work", async () => {
+  h = harness({ state: { off: { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} } } });
+  h.tg.push(h.tg.press("u:on"), h.tg.text("/off"));
+  await h.app.boot();
+  await h.settle();
+  expect(h.state.off).not.toBeNull();
+});

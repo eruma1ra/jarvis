@@ -193,7 +193,7 @@ async function setup() {
     scope: { type: "chat", chat_id: group },
     commands: [
       { command: "prs", description: "Мои PR: статусы, ссылки, кнопки" }, { command: "jira", description: "Тикеты: Service Desk и задачи" }, { command: "agents", description: "Агенты: запустить и остановить" }, { command: "status", description: "Пульт" },
-      { command: "review", description: "Ревью вручную: все PR или ссылка" }, { command: "menu", description: "Кнопки внизу" }, { command: "off", description: "Выключить всё" },
+      { command: "goal", description: "Цель: сессия не закончит, пока условие не выполнено" }, { command: "review", description: "Ревью вручную: все PR или ссылка" }, { command: "menu", description: "Кнопки внизу" }, { command: "off", description: "Выключить всё" },
       { command: "on", description: "Включить всё" }, { command: "away", description: "Вопросы из Desktop сюда: вкл/выкл" },
     ],
   });

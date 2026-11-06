@@ -5,7 +5,7 @@ import { createSdkMcpServer, tool, type Options } from "@anthropic-ai/claude-age
 import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, type Agent } from "./agents";
-import { board, bucket, canLand, enqueue, esc, landing, link, openPrs, phase, reviewsAll, reviewsOne, stuck, tick, type Btn, type Pr } from "./conveyor";
+import { board, bucket, canLand, enqueue, esc, landing, link, openPrs, phase, prCard, reviewsAll, reviewsOne, stuck, tick, type Btn, type Pr } from "./conveyor";
 import { sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
@@ -48,6 +48,7 @@ export function createApp(d: AppDeps) {
   const cards = makeCards(tg, chat);
   const t = cfg.topics;
   let chain: Promise<unknown> = Promise.resolve();
+  let boardHeld = 0; // while he reads a PR card in the pinned list, the tick does not turn it back into the list
   const run = (f: () => Promise<unknown>) => (chain = chain.then(f).catch((e) => log("run", String(e))));
 
   const sessions = makeSessions({
@@ -160,6 +161,7 @@ export function createApp(d: AppDeps) {
 
   /** The pinned list in topic PR, rewritten in place: no notification, always current. */
   async function liveBoard(prs: Pr[]) {
+    if (Date.now() < boardHeld) return;
     const b = board(prs, clock(), waiting());
     if (state.board && state.board.key === b.key) return;
     if (!state.board || !(await tg.edit(state.board.id, b.text, b.rows))) {
@@ -303,8 +305,17 @@ export function createApp(d: AppDeps) {
     }
     if (ns === "u") {
       const redraw = async () => { const b = await listBoard(); await tg.edit(msg, b.text, b.rows); };
+      const hold = (ms: number) => { if (msg === state.board?.id) { boardHeld = Date.now() + ms; state.board.key = ""; } };
+      const open = async () => {
+        const pr = (await openPrs(d.paperclip, d.sh)).prs.find((p) => p.url === url);
+        if (!pr) { await toast("PR уже закрыт"); hold(0); return redraw(); }
+        hold(600_000);
+        const c = prCard(pr, waiting().includes(url), clock());
+        await tg.edit(msg, c.text, c.rows);
+      };
       const repanel = async () => { const p = await panel(); await tg.edit(msg, p.text, p.rows); };
-      if (what === "refresh") { await toast("Обновлено"); return redraw(); }
+      if (what === "open") { await toast(); return open(); }
+      if (what === "refresh") { hold(0); await toast("Обновлено"); return redraw(); }
       if (what === "panel") { await toast(); return repanel(); }
       if (what === "prs") { await toast(); return onCommand("prs", thread); }
       if (what === "agents") { await toast(); return onCommand("agents", thread); }
@@ -313,7 +324,7 @@ export function createApp(d: AppDeps) {
       if (state.off) return void (await toast("Выключено. Сначала включи."));
       if (what === "reviewall") { const r = await reviewsAll(d.paperclip); return void (await toast(r.ok ? "🔁 Ревью запущено на всех PR" : `Не запустилось: ${r.status}`)); }
       await toast(await act(what!, url));
-      return redraw();
+      return open();
     }
     if (state.off) return void (await toast("Выключено"));
     const result = await act(what!, url);

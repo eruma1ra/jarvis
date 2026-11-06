@@ -115,30 +115,46 @@ export function bucket(pr: Pr): Bucket {
   if (pr.state === "error" || pr.state === "ask" || pr.jobFailed || pr.mergeable === "CONFLICTING" || gate(pr) === "fail") return "stuck";
   return "work";
 }
-const SECTIONS: [Bucket, string][] = [["ready", "🟢 Готовы"], ["stuck", "🔴 Застряли"], ["work", "🟡 В работе"], ["queue", "🚀 В очереди"]];
-const line = (pr: Pr, title: number, waiting: boolean) => {
-  const tail = [`ревью: ${REVIEW[pr.state] ?? pr.state}`, `тесты ${ciIcon(pr)}`, pr.rounds ? `раунд ${pr.rounds}` : "", pr.mergeable === "CONFLICTING" ? "конфликт" : "", pr.isDraft ? "draft" : "", pr.paperclip ? "Paperclip" : "", waiting ? "🚀 вольётся, когда готов" : ""].filter(Boolean).join(" · ");
-  return `${link(pr)}${title ? ` ${esc(short(pr.title, title))}` : ""}\n└ ${tail}`;
-};
+const ORDER: Bucket[] = ["ready", "stuck", "work", "queue"];
+const BADGE: Record<Bucket, string> = { ready: "🟢", stuck: "🔴", work: "🟡", queue: "🚀" };
 
-/** The PR list: one message, a link and a status per PR, buttons to open, restart and move on. */
+/** The PR list: one button per PR with its number and title. Status and moves live on the PR's own card. */
 export function board(prs: Pr[], when: string, waiting: string[] = []): { text: string; rows: Btn[][]; key: string } {
-  const render = (title: number) => {
-    const parts = [`📋 <b>Мои PR: ${prs.length}</b>`];
-    for (const [b, head] of SECTIONS) {
-      const list = prs.filter((p) => bucket(p) === b);
-      if (list.length) parts.push(`<b>${head}</b>\n${list.map((p) => line(p, title, waiting.includes(p.url))).join("\n")}`);
-    }
-    if (!prs.length) parts.push("Открытых PR нет.");
-    return parts.join("\n\n");
-  };
-  const body = [render(46), render(0)].find((t) => t.length < 3900) ?? render(0).slice(0, 3900);
-  const rows: Btn[][] = prs.flatMap((p) => {
-    const m = moves(p, waiting.includes(p.url), "u");
-    return [[{ label: `🌐 ${name(p)}`, url: p.url }, { label: "🔁 Ревью", data: `u:review:${ref(p)}` }], ...(m.length ? [m] : [])];
-  });
+  const count = (b: Bucket) => prs.filter((p) => bucket(p) === b).length;
+  const head = prs.length
+    ? `📋 <b>Мои PR: ${prs.length}</b>\n${ORDER.map((b) => `${BADGE[b]} ${count(b)}`).join(" · ")}\n\n🟢 готов · 🔴 застрял · 🟡 в работе · 🚀 в очереди\n📂 драфт · ⏳ вольётся сам\n\nНажми на PR: там статус и кнопки.`
+    : "📋 <b>Мои PR: 0</b>\nОткрытых PR нет.";
+  const rows: Btn[][] = ORDER.flatMap((b) => prs.filter((p) => bucket(p) === b)).map((p) =>
+    [{ label: `${BADGE[bucket(p)]}${p.isDraft ? "📂" : ""}${waiting.includes(p.url) ? "⏳" : ""} ${name(p)} ${short(p.title, 48)}`, data: `u:open:${ref(p)}` }]);
   rows.push([{ label: "🔄 Обновить", data: "u:refresh" }, { label: "🎛 Пульт", data: "u:panel" }]);
-  return { text: `${body}\n\n<i>Обновлено ${when}</i>`, rows, key: body + JSON.stringify(rows) };
+  return { text: `${head}\n\n<i>Обновлено ${when}</i>`, rows, key: head + JSON.stringify(rows) };
+}
+
+/** What a PR is waiting for, in one line. */
+function hint(pr: Pr, waiting: boolean) {
+  const broken = stuck(pr);
+  if (pr.isInMergeQueue) return "Стоит в очереди на мерж.";
+  if (waiting) return "Вольётся сам, когда будет готов.";
+  if (broken) return `${broken === "conflict" ? "Конфликт с базой" : broken === "ci" ? "Тесты красные" : "Codex не закрыл замечания"}. Жми 🛠 Починить.`;
+  if (isReady(pr)) return nextStep(pr);
+  return pr.state === "ask" ? "Codex ждёт твоего решения на GitHub." : "Ждём ревью и тесты.";
+}
+
+/** One PR opened from the list: what it is, where it stands, one button per move. */
+export function prCard(pr: Pr, waiting: boolean, when: string): { text: string; rows: Btn[][] } {
+  const text = [
+    `${BADGE[bucket(pr)]} <b>${link(pr)}</b>`, esc(short(pr.title, 200)), "",
+    `${pr.isDraft ? "📂 Драфт" : "📬 Не драфт"} → ${esc(pr.baseRefName)}`,
+    `Ревью: ${REVIEW[pr.state] ?? esc(pr.state)}${pr.rounds ? `, раунд ${pr.rounds}` : ""}`,
+    `Тесты: ${ciIcon(pr)}`,
+    ...(pr.red?.length ? [`Красные: ${esc(pr.red.slice(0, 3).join(", "))}`] : []), "",
+    `<b>${esc(hint(pr, waiting))}</b>`, "", `<i>Обновлено ${when}</i>`,
+  ].join("\n");
+  return { text, rows: [
+    ...moves(pr, waiting, "u").map((b) => [b]),
+    [{ label: "🔁 Ревью", data: `u:review:${ref(pr)}` }, { label: "🌐 GitHub", url: pr.url }],
+    [{ label: "⬅️ Все PR", data: "u:refresh" }, { label: "🔄 Обновить", data: `u:open:${ref(pr)}` }],
+  ] };
 }
 
 export type TickDeps = {

@@ -213,7 +213,7 @@ test("the bottom buttons and plain words open the PR list and the panel in any t
   await h.settle();
   const sent = h.tg.sent(topics.work);
   expect(sent[0]).toContain("Мои PR: 1");
-  expect(sent[0]).toContain("neuronet#1");
+  expect(JSON.stringify(h.tg.calls.filter((c) => c.method === "sendMessage").at(0)?.p.reply_markup)).toContain("neuronet#1");
   expect(sent[1]).toContain("Мои PR: 1");
   expect(sent[2]).toContain("Пульт Jarvis");
   expect(h.q.started.length).toBe(0);
@@ -246,6 +246,32 @@ test("a ready PR goes to the queue only on the press, and merges with the head p
   const toasts = h.tg.calls.filter((c) => c.method === "answerCallbackQuery").map((c) => c.p.text);
   expect(toasts[0]).toContain("В очереди");
   expect(toasts[1]).toContain("Влит");
+});
+
+test("list to card and back: a press opens the PR, an action stays on it, the tick leaves the pinned card alone", async () => {
+  const q: any = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "running", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 1, baseRefName: "staging", head: "abc", isDraft: false, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null };
+  h = harness({ prs: [q], sh: async (c) => ({ code: c.includes("checks") ? 1 : 0, out: "" }) });
+  h.state.board = { id: 1, key: "old" };
+  const edits = () => h.tg.calls.filter((c) => c.method === "editMessageText").map((c) => c.p.text as string);
+  await h.app.onUpdate(h.tg.press("u:open:xsolla/neuronet#1"));
+  expect(edits().at(-1)).toContain("Ревью: идёт");
+  await h.app.onUpdate(h.tg.press("u:land:xsolla/neuronet#1"));
+  expect(edits().at(-1)).toContain("Вольётся сам");
+  const n = edits().length;
+  q.title = "changed";
+  await h.app.tickOnce();
+  expect(edits().length).toBe(n);
+  await h.app.onUpdate(h.tg.press("u:refresh"));
+  expect(edits().at(-1)).toContain("Мои PR: 1");
+  await h.app.tickOnce();
+  q.title = "again";
+  await h.app.tickOnce();
+  expect(edits().at(-1)).toContain("Мои PR: 1");
+  expect(edits().length).toBeGreaterThan(n + 1);
+  q.repo = "x/gone";
+  q.url = "https://github.com/x/gone/pull/1";
+  await h.app.onUpdate(h.tg.press("u:open:xsolla/neuronet#1"));
+  expect(h.tg.calls.filter((c) => c.method === "answerCallbackQuery").at(-1).p.text).toContain("закрыт");
 });
 
 test("🚀 lands by itself once ready, says so once, and never while off", async () => {

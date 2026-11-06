@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { board, bucket, decide, gateOf, moves, tick, type Pr } from "../src/conveyor";
+import { board, bucket, decide, gateOf, moves, prCard, tick, type Pr } from "../src/conveyor";
 
 const pr = (o: Partial<Pr> = {}): Pr => ({
   url: "https://github.com/xsolla/ai-task-factory/pull/1", repo: "xsolla/ai-task-factory", number: 1, title: "t", isDraft: false,
@@ -101,22 +101,32 @@ test("bucket table", () => {
   for (const [o, want] of table) expect([o, bucket(pr(o))]).toEqual([o, want]);
 });
 
-test("board: link and status per PR, open and restart buttons, the next step on ready ones, a key without the clock", () => {
-  const prs = [pr({ ...NN, number: 7, url: "https://github.com/xsolla/neuronet/pull/7", title: "готов" }), pr({ number: 8, state: "findings", url: "https://github.com/xsolla/ai-task-factory/pull/8", title: "в работе" })];
-  const a = board(prs, "12:00"), b = board(prs, "12:05");
-  expect(a.text).toContain(`<a href="https://github.com/xsolla/neuronet/pull/7">neuronet#7</a>`);
-  expect(a.text).toContain("ревью: есть замечания");
-  expect(a.text).toContain("тесты 🟢");
-  expect(a.text.indexOf("Готовы")).toBeLessThan(a.text.indexOf("В работе"));
-  expect(a.rows[0]!.map((x) => x.label)).toEqual(["🌐 neuronet#7", "🔁 Ревью"]);
-  expect(a.rows[1]!.map((x) => x.label)).toEqual([LAND]);
-  expect(a.rows[0]![0]!.url).toBe("https://github.com/xsolla/neuronet/pull/7");
-  expect(a.rows[2]!.map((x) => x.label)).toEqual(["🌐 ai-task-factory#8", "🔁 Ревью"]);
-  expect(a.rows[3]!.map((x) => x.label)).toEqual([LAND]);
+test("board: one button per PR with its number and title, a key without the clock", () => {
+  const prs = [pr({ number: 8, state: "findings", url: "https://github.com/xsolla/ai-task-factory/pull/8", title: "чинит", isDraft: true }), pr({ ...NN, number: 7, url: "https://github.com/xsolla/neuronet/pull/7", title: "готов" })];
+  const a = board(prs, "12:00", ["https://github.com/xsolla/neuronet/pull/7"]), b = board(prs, "12:05", ["https://github.com/xsolla/neuronet/pull/7"]);
+  expect(a.text).toContain("Мои PR: 2");
+  expect(a.rows.map((r) => r[0]!.label)).toEqual(["🟢⏳ neuronet#7 готов", "🟡📂 ai-task-factory#8 чинит", "🔄 Обновить"]);
+  expect(a.rows[0]![0]!.data).toBe("u:open:xsolla/neuronet#7");
+  expect(new TextEncoder().encode(board([pr({ repo: "xsolla/neuronet-automations", number: 16024 })], "x").rows[0]![0]!.data!).length).toBeLessThan(64);
   expect(a.key).toBe(b.key);
   expect(board([], "12:00").text).toContain("Открытых PR нет");
-  const many = Array.from({ length: 30 }, (_, i) => pr({ number: i, title: "т".repeat(200) }));
-  expect(board(many, "12:00").text.length).toBeLessThan(4096);
+  expect(board(Array.from({ length: 30 }, (_, i) => pr({ number: i, title: "т".repeat(200) })), "12:00").rows[0]![0]!.label.length).toBeLessThan(90);
+});
+
+test("card: what it is, where it stands, what to press", () => {
+  const c = (o: Partial<Pr>, waiting = false) => prCard(pr({ ...NN, number: 7, url: "https://github.com/xsolla/neuronet/pull/7", title: "a <b>", ...o }), waiting, "12:00");
+  const labels = (x: ReturnType<typeof c>) => x.rows.flat().map((b) => b.label);
+  expect(c({}).text).toContain("a &lt;b&gt;");
+  expect(c({}).text).toContain("Можно в очередь.");
+  expect(labels(c({}))).toEqual([LAND, "🔁 Ревью", "🌐 GitHub", "⬅️ Все PR", "🔄 Обновить"]);
+  expect(c({ isDraft: true }).text).toContain("📂 Драфт → staging");
+  expect(labels(c({ isDraft: true })).slice(0, 2)).toEqual(["📂 Из драфта", LAND]);
+  expect(c({}, true).text).toContain("Вольётся сам");
+  expect(labels(c({}, true))[0]).toBe("✖️ Не вливать");
+  expect(c({ mergeable: "CONFLICTING" }).text).toContain("Конфликт с базой");
+  expect(c({ ci: "FAILURE", gate: "fail", red: ["lint"] }).text).toContain("Красные: lint");
+  expect(labels(c({ isInMergeQueue: true }))[0]).toBe("🔁 Ревью");
+  expect(c({ state: "running" }).text).toContain("Ждём ревью и тесты");
 });
 
 test("tick: one action per head, a new head resets, no chatter at all, the list refreshes", async () => {

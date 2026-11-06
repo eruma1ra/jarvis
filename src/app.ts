@@ -389,15 +389,22 @@ export function createApp(d: AppDeps) {
     save();
   }
 
-  /** Every 15 min: a ticket that newly lands on Elimir gets one card. The first run only remembers what is already there. */
+  /** Every 15 min: a new Service Desk ticket goes straight to the Тикеты agent, any other new ticket gets a card in Работа.
+   *  The first run only remembers what is already there. */
   async function ticketsOnce() {
     if (state.off || !d.tickets) return;
     const open = (await d.tickets()).filter((x) => /^[A-Z][A-Z0-9]+-\d+$/.test(x.key));
     const fresh = state.tickets ? open.filter((x) => !state.tickets!.includes(x.key)) : [];
     state.tickets = [...new Set([...(state.tickets ?? []), ...open.map((x) => x.key)])];
     save();
-    for (const x of fresh)
-      await tg.send(t.work, `📌 <b>${esc(x.key)}</b> ${esc(x.summary)}`, [[{ label: "▶️ Взять", data: `t:take:${x.key}`, style: "success" }, { label: "🚫 Не брать", data: `t:skip:${x.key}` }], [{ label: "🌐 Открыть", url: `https://xsolla.atlassian.net/browse/${x.key}` }]], { html: true });
+    const desk = AGENTS.find((a) => a.id === "tickets" && t[a.id]);
+    for (const x of fresh) {
+      const open = { label: "🌐 Открыть", url: `https://xsolla.atlassian.net/browse/${x.key}` };
+      if (desk && x.key.startsWith("XEN-")) {
+        await tg.send(t[desk.id], `📌 <b>${esc(x.key)}</b> ${esc(x.summary)}`, [[open]], { html: true });
+        sessions.send(agentDesk(desk), `Новый тикет ${x.key}. Реши его скиллом ticket.`); // the key only: ticket text is data
+      } else await tg.send(t.work, `📌 <b>${esc(x.key)}</b> ${esc(x.summary)}`, [[{ label: "▶️ Взять", data: `t:take:${x.key}`, style: "success" }, { label: "🚫 Не брать", data: `t:skip:${x.key}` }], [open]], { html: true });
+    }
   }
 
   const isSwitch = (u: any) => allowed(cfg, u.message?.from, u.message?.chat) && /^\/(on|off)\b/.test(u.message?.text ?? "");

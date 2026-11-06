@@ -139,6 +139,7 @@ async function setup() {
   const topics = (cfg.topics ?? {}) as Topics;
   for (const [k, name] of names)
     if (!topics[k]) topics[k] = (await tg.call("createForumTopic", { chat_id: group, name })).message_thread_id;
+  for (const a of AGENTS) await tg.call("reopenForumTopic", { chat_id: group, message_thread_id: topics[a.id] }).catch(() => {}); // an open topic answers "not modified"
   for (const k of Object.keys(topics).filter((x) => !names.some(([n]) => n === x))) { // a removed agent: its topic closes, its messages stay
     await tg.call("closeForumTopic", { chat_id: group, message_thread_id: topics[k] }).catch((e) => console.log(`Тема ${k}: ${e}`));
     delete topics[k];

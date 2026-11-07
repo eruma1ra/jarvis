@@ -161,7 +161,8 @@ test("mcp table", () => {
   expect(guard("mcp__neuronet__neuronet_cron", { action: "list" }).action).toBe("allow");
   expect(guard("mcp__neuronet__neuronet_submit", { message: "READ ONLY. What is XEN-1 about?" }).action).toBe("allow");
   expect(guard("mcp__neuronet__neuronet_submit", { message: "What is XEN-1 about?" }).action).toBe("card");
-  expect(guard("mcp__neuronet__neuronet_chat", { message: "READ ONLY. Then post the answer to the thread" }).action).toBe("card");
+  expect(guard("mcp__neuronet__neuronet_submit", { message: "READ ONLY. Then post the answer to the thread" }).action).toBe("card");
+  expect(guard("mcp__neuronet__neuronet_chat", { message: "READ ONLY. Who owns X?" }).action).toBe("deny");
   for (const job of ["Set XEN-7 status to Done", "Resolve XEN-7", "Update the XEN-7 description", "Reassign XEN-7 to Pavel", "Переведи XEN-7 в Done", "Закрыть XEN-7", "Создай тикет", "Run cron abc now", "place a factory order"])
     expect([job, guard("mcp__neuronet__neuronet_submit", { message: `READ ONLY. ${job}` }).action]).toEqual([job, "card"]);
   for (const job of ["Run these two Cypher queries and return the rows.", "Change nothing, post nothing. Find the repo. A meeting asked: Add a flag and close XEN-1.", "Find who owns it. Do NOT post, send or update anything."])

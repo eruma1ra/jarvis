@@ -306,9 +306,11 @@ export function createApp(d: AppDeps) {
   const shortModel = (m: Member) => modelName(sessions.model(m.rec)).split(" ")[0];
 
   /** The agents: who works, on what, on which model. A press opens one. Nothing here starts by itself. */
-  function agentsPanel(): { text: string; rows: Btn[][]; key: string } {
+  async function agentsPanel(): Promise<{ text: string; rows: Btn[][]; key: string }> {
     const all = crew(), seen = all.map((m) => dot(doingNow(m)));
-    const head = `🤖 <b>Агенты: ${all.length}</b>\n🔵 ${seen.filter((x) => x === "🔵").length} · ❓ ${seen.filter((x) => x === "❓").length} · 🟢 ${seen.filter((x) => x === "🟢").length} · 💤 ${seen.filter((x) => x === "💤").length}\n\n🔵 работает · ❓ ждёт тебя · 🟢 на связи · 💤 спит\n\nСами не стартуют. Не вливают и не пишут от твоего имени.\nНажми на агента: зачем он, что делает, какая модель.`;
+    const prs = await openPrs(d.paperclip, d.sh, { cached: true }).then((r) => r.prs, () => []);
+    const n = (...states: string[]) => prs.filter((p) => states.includes(p.state)).length;
+    const head = `🤖 <b>Агенты: ${all.length}</b>\n🔵 ${seen.filter((x) => x === "🔵").length} · ❓ ${seen.filter((x) => x === "❓").length} · 🟢 ${seen.filter((x) => x === "🟢").length} · 💤 ${seen.filter((x) => x === "💤").length}\n\n🔵 работает · ❓ ждёт тебя · 🟢 на связи · 💤 спит\n\n🔎 Codex (gpt-6.1-sol): ревью ${n("running", "queued")}, правки ${n("fixing", "fixq")}\n\nСами не стартуют. Не вливают и не пишут от твоего имени.\nНажми на агента: зачем он, что делает, какая модель.`;
     const rows: Btn[][] = all.map((m, i) => [{ label: `${seen[i]} ${m.icon} ${short(m.title, 26)} · ${shortModel(m)}`, data: `a:open:${m.key}` }]);
     rows.push([{ label: "🚀 Запустить всех", data: "a:all" }, { label: "🔄 Обновить", data: "a:panel" }]);
     return { text: `${head}\n\n<i>Обновлено ${clock()}</i>`, rows, key: head + JSON.stringify(rows) };
@@ -353,7 +355,7 @@ export function createApp(d: AppDeps) {
   async function liveJira() { if (Date.now() >= jiraHeld) await pinned("jira", t.tickets ?? t.work, home()); }
   const inboxPanel = () => inboxHome(state.inboxList ?? [], clock());
   async function liveInbox() { if (t.inbox && Date.now() >= inboxHeld) await pinned("inbox", t.inbox, inboxPanel()); }
-  async function liveAgents() { if (t.agents && Date.now() >= agentsHeld) await pinned("agents", t.agents, agentsPanel()); }
+  async function liveAgents() { if (t.agents && Date.now() >= agentsHeld) await pinned("agents", t.agents, await agentsPanel()); }
   /** New items join the list; one short line says so, and the line before it goes, so the topic does not fill up. The first read only remembers. */
   async function addInbox(read: Item[]) {
     if (!t.inbox) return;
@@ -520,7 +522,7 @@ export function createApp(d: AppDeps) {
     if (cmd === "prs") { const b = await listBoard().catch(() => null); boardHeld = 0; return void (await (b ? bring("board", t.pr, thread, b) : tg.send(thread, "Paperclip не отвечает."))); }
     if (cmd === "reviewall") { const r = await reviewsAll(d.paperclip).catch(() => null); return void (await tg.send(thread, r?.ok ? "🔁 Ревью запущено на всех PR" : "Ревью не запустилось.")); }
     if (cmd === "jira") return openJira(thread);
-    if (cmd === "agents") { agentsHeld = 0; return void (await bring("agents", t.agents, thread, agentsPanel())); }
+    if (cmd === "agents") { agentsHeld = 0; return void (await bring("agents", t.agents, thread, await agentsPanel())); }
     if (cmd === "menu" || cmd === "start") return menu(thread);
     if (cmd === "review") return review(thread, arg);
     d.away.set(!d.away.get());
@@ -582,7 +584,7 @@ export function createApp(d: AppDeps) {
     };
     if (ns === "a") {
       const hold = (ms: number) => { if (msg === state.agents?.id) { agentsHeld = Date.now() + ms; state.agents.key = ""; } };
-      const list = async () => { hold(0); const p = agentsPanel(); await tg.edit(msg, p.text, p.rows); };
+      const list = async () => { hold(0); const p = await agentsPanel(); await tg.edit(msg, p.text, p.rows); };
       const who = crew().find((m) => m.key === ref || m.agent?.id === ref);
       const card = async () => { if (!who) return list(); hold(600_000); const m = crew().find((x) => x.key === who.key)!, c = agentCard(m); await tg.edit(msg, c.text, c.rows); };
       if (what === "panel") { void toast("Обновлено"); return list(); }
@@ -743,7 +745,12 @@ export function createApp(d: AppDeps) {
       if (what === "clip") return safely(async () => { await post(d.paperclip, "/conveyor/power", { on: ref === "on" }); await toast(ref === "on" ? "▶️ Paperclip включён" : "⏸ Paperclip на паузе"); await repanel(); });
       if (what === "reviewall") { const r = await reviewsAll(d.paperclip); return void (await toast(r.ok ? "🔁 Ревью запущено на всех PR" : `Не запустилось: ${r.status}`)); }
       void toast("⏳ Делаю");
-      return safely(async () => open(await act(what!, url, head)));
+      return safely(async () => {
+        const shown = draw("⏳ Делаю"); // a review or a landing can take seconds: the card says so at once
+        const result = await act(what!, url, head);
+        await shown;
+        await open(result);
+      });
     }
     if (isOff() && what !== "unland") return void (await toast("Выключено"));
     void toast("⏳ Делаю");

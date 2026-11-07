@@ -60,7 +60,7 @@ const READ_ONLY = "READ ONLY"; // a job without this mark is a card: the door st
 // Words anywhere in a job prove nothing: 700 of 719 real jobs "wrote" that way, by "change nothing" or a quoted ask. Only the job's own first sentence can give it away.
 const OPENS_WITH_WRITE = /^\W*(?:(?:then|please|and|also|потом|затем)\s+)?(?:post|send|comment|close|resolve|transition|set|move|update|edit|change|mark|add|label|archive|merge|assign|reassign|grant|deploy|publish|notify|delete|revoke|approve|rerun|restart|enable|disable|trigger|wake|schedule|place|order|create|run\s+(?:the\s+)?(?:cron|job|workflow)|отправ|напиши|закр[оы]|заведи|влей|выдай|ответь в|сообщи|опубликуй|перешли|удали|одобри|перевед|обнови|постав|созд[аы]|запуст|добавь|помен|измени|включи|выключи|закажи)(?!\S*\s+(?:nothing|no\b|ничего))/i;
 const SEAL = "Read only, set by the owner's service: change nothing, post nothing, send nothing, create nothing, in any system. If this job asks for any of that, do not do it and say so.";
-const isJob = (tool: string) => /^mcp__.*__neuronet_(submit|chat)$/.test(tool);
+const isJob = (tool: string) => /^mcp__.*__neuronet_submit$/.test(tool);
 const markedJob = (input: any) => { const m = String(input?.message ?? "").trimStart(); return m.startsWith(READ_ONLY) ? m.slice(READ_ONLY.length).replace(/^[.:\s]+/, "") : null; };
 /** The mark is the agent's word; this line is the service's. Null when the call is not a marked job. */
 export const sealed = (tool: string, input: any) => { const job = isJob(tool) ? markedJob(input) : null; return job === null ? undefined : { ...input, message: `${SEAL}\n\n${job}` }; };
@@ -149,6 +149,7 @@ export function guard(tool: string, input: any, self?: boolean): Verdict {
     const text = input?.message ?? input?.text ?? input?.commentBody ?? input?.body ?? JSON.stringify(input, null, 1);
     return { action: "card", what: name, to: String(to), text: String(text) };
   }
+  if (name === "neuronet_chat") return { action: "deny", reason: "neuronet_chat дорогой: один вызов стоил $29. Дай поручение через `neuronet_submit`." }; // the cost comes from the session context, measured 2026-11-05
   if (isJob(tool)) {
     const job = markedJob(input);
     if (job === null || OPENS_WITH_WRITE.test(job)) return { action: "card", what: "Поручение Neuronet", to: "Neuronet", text: String(job ?? input?.message ?? "").slice(0, 700) };

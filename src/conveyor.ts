@@ -1,5 +1,6 @@
 // PR conveyor. decide() and board() are pure; tick() turns the answers into actions. Quiet by design:
 // reviews and fixes run in the background. The only message is "this PR is clean". Everything else lives in the list.
+import type { Hub, PrRead } from "./github";
 import { esc } from "./tg";
 
 export type Pr = {
@@ -9,6 +10,7 @@ export type Pr = {
   paperclip?: boolean; // a PR its coder opened, while the Paperclip conveyor is on: its agents own review and fixes
   gate?: Gate; red?: string[]; // from the checks that count, see gateOf; missing = read the overall rollup
   ask?: string; // what Codex wants him to decide, while state is "ask"
+  id?: string; facts?: Facts; // from the last read of GitHub for this head
 };
 export type Facts = { sensitive: boolean; needsHuman: boolean; ciFix?: boolean; github?: boolean };
 /** pass: can merge. approval: only an owner's approval is missing. noise: only a junk check blocks. */
@@ -190,7 +192,7 @@ export function prCard(pr: Pr, waiting: boolean, when: string, o: { note?: strin
 export type Run = { on?: boolean; ended?: string; why?: string };
 export type TickDeps = {
   paperclip: string;
-  sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
+  hub: Hub;
   seen: Record<string, string[]>;            // url -> `${kind}@${head}` already done, one per PR head
   asked?: Record<string, string>;            // url -> the Codex question he already got: the same words on a new head are no news
   card: (text: string, url: string, buttons?: Btn[], kind?: string) => Promise<unknown>;
@@ -206,65 +208,44 @@ export const reviewsOne = (paperclip: string, url: string) =>
   fetch(`${paperclip}/reviews/one`, { method: "POST", headers: WEB, body: JSON.stringify({ urls: [url] }) });
 export const reviewsAll = (paperclip: string) => fetch(`${paperclip}/reviews/run`, { method: "POST", headers: WEB, body: "{}" });
 
-const gates = new Map<string, { head: string; ci: string | null; gate: Gate; red: string[] }>();
-const parseJson = (r: { out: string }) => { try { return JSON.parse(r.out); } catch { return null; } };
-const parse = (r: { out: string }): Check[] | null => parseJson(r);
+const known = new Map<string, { head: string; ci: string | null; id: string; gate: Gate; red: string[]; facts: Facts }>();
+const factsOf = (r: PrRead): Facts => ({
+  sensitive: r.moreFiles || r.files.some((f) => SENSITIVE.test(f)), // a cut list hides what it does not show
+  needsHuman: r.labels.includes("needs-human"),
+  ciFix: r.files.length > 0 && !r.moreFiles && r.files.every((f) => CI_PATH.test(f)),
+  github: r.files.some((f) => f.startsWith(".github/")),
+});
 
-/** cached: a screen, no GitHub at all. fresh: only these PRs, read anew, before anything lands. Neither: the tick. */
+/** cached: a screen, no GitHub at all. fresh: only these PRs read anew, before anything lands. Neither: the tick, every PR in one request. */
 export type Read = { cached?: boolean; fresh?: string[] };
-/** Open PRs with their real gate. Settled answers are kept per head; a pending one is read again. */
-export async function openPrs(paperclip: string, sh: TickDeps["sh"], read: Read = {}) {
+/** Open PRs with their real gate. A read for another head than the review list knows is no read: unknown is not green. */
+export async function openPrs(paperclip: string, hub: Hub, read: Read = {}) {
   const res = await fetch(`${paperclip}/reviews/state.json`);
   if (!res.ok) throw new Error(`reviews/state.json: ${res.status}`);
   const j = (await res.json()) as { prs: Pr[]; error?: string | null; conveyorOn?: boolean; run?: Run };
-  await Promise.all(j.prs.map(async (pr) => {
+  const urls = read.cached ? [] : j.prs.map((p) => p.url).filter((u) => !read.fresh || read.fresh.includes(u));
+  const got = urls.length ? await hub.read(urls).catch(() => new Map<string, PrRead>()) : new Map<string, PrRead>();
+  for (const pr of j.prs) {
     pr.paperclip = !!j.conveyorOn && pr.repo === ATF && /\bAIF-\d+/.test(pr.title);
-    const old = gates.get(pr.url), fresh = !!read.fresh?.includes(pr.url), quick = read.cached || (read.fresh && !fresh);
-    const same = old && old.head === pr.head && old.ci === pr.ci;
-    if (!fresh && same && (quick || old.gate !== "pending")) return void Object.assign(pr, { gate: old.gate, red: old.red });
-    if (quick) return; // nothing known for this head: the overall rollup speaks
-    const [a, b] = await Promise.all([sh(["gh", "pr", "checks", pr.url, "--json", "name,bucket"]), sh(["gh", "pr", "checks", pr.url, "--required", "--json", "name,bucket"])]);
-    const all = parse(a), required = parse(b), none = /no required checks/i.test(b.out);
-    if (fresh && !all) return void (pr.gate = "pending"); // about to land on it: unknown is not green
-    if (!all || (!required?.length && !none && pr.ci !== "SUCCESS")) return; // unknown or not reported yet: the rollup never says green early
-    Object.assign(pr, gateOf(all, required ?? []));
-    gates.set(pr.url, { head: pr.head, ci: pr.ci, gate: pr.gate!, red: pr.red! });
-  }));
+    const r = got.get(pr.url), old = known.get(pr.url);
+    if (r?.head === pr.head && !r.moreChecks) {
+      Object.assign(pr, gateOf(r.checks, r.checks.filter((c) => r.required.includes(c.name))), { id: r.id, facts: factsOf(r) });
+      known.set(pr.url, { head: pr.head, ci: pr.ci, id: r.id, gate: pr.gate!, red: pr.red!, facts: pr.facts! });
+    } else if (read.fresh?.includes(pr.url)) pr.gate = "pending"; // about to land on it
+    else if (old?.head === pr.head && old.ci === pr.ci) Object.assign(pr, { gate: old.gate, red: old.red, id: old.id, facts: old.facts });
+  }
   return j;
 }
 
-const knownFacts = new Map<string, { head: string; f: Facts }>();
-/** What was read last for this head: a card shows it at once, without GitHub. */
-export const seenFacts = (pr: Pr) => { const k = knownFacts.get(pr.url); return k?.head === pr.head ? k.f : undefined; };
-export async function facts(pr: Pr, sh: TickDeps["sh"]): Promise<Facts | undefined> {
-  const r = await sh(["gh", "pr", "view", pr.url, "--json", "labels,files"]);
-  const j = r.code === 0 ? parseJson(r) : null;
-  if (!j?.files) return undefined; // fail closed: no facts, no card
-  const f = {
-    sensitive: j.files.some((f: { path: string }) => SENSITIVE.test(f.path)),
-    needsHuman: j.labels.some((l: { name: string }) => l.name === "needs-human"),
-    ciFix: j.files.length > 0 && j.files.every((f: { path: string }) => CI_PATH.test(f.path)),
-    github: j.files.some((f: { path: string }) => f.path.startsWith(".github/")),
-  };
-  knownFacts.set(pr.url, { head: pr.head, f });
-  return f;
-}
-
-export async function enqueue(pr: Pr, id: string, sh: TickDeps["sh"]) {
-  return sh(["gh", "api", "graphql", "-f",
-    "query=mutation($id:ID!,$oid:GitObjectID){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}",
-    "-f", `id=${id}`, "-f", `oid=${pr.head}`]);
-}
-
 export async function tick(d: TickDeps) {
-  const { prs, error, run } = await openPrs(d.paperclip, d.sh);
+  const { prs, error, run } = await openPrs(d.paperclip, d.hub);
   if (error) d.log("reviews state:", error); // the list is the last good copy: fine for cards, not for landing
   if (run) await d.run?.(run);
   if (error && !prs.length) return; // an empty failed read says nothing about any PR
   for (const pr of prs) {
     if (d.stopped?.()) return;
     d.seen[pr.url] = (d.seen[pr.url] ?? []).filter((k) => k.endsWith(`@${pr.head}`));
-    const f = wantsFacts(pr) ? await facts(pr, d.sh) : undefined;
+    const f = wantsFacts(pr) ? pr.facts : undefined;
     for (const a of decide(pr, f)) {
       const key = `${a.do === "card" ? a.kind : a.do}@${pr.head}`;
       if (d.stopped?.() || d.seen[pr.url]?.includes(key) || (a.do === "card" && a.kind !== "bypass" && d.waiting?.includes(pr.url))) continue;

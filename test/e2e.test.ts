@@ -656,18 +656,17 @@ test("⚡ checks again at the press: a new push or a red test stops it, the merg
   expect(merges[0]!.join(" ")).toContain("--match-head-commit abcdef1234");
 });
 
-test("/off in flight: the landing stops at the next step and the wish of a later PR stays", async () => {
+test("/off in flight: the landing stops at the next step and every wish stays", async () => {
   const a = { ...clean, ci: "SUCCESS", head: "aaa111" }, b = { ...a, number: 2, url: "https://github.com/xsolla/neuronet/pull/2", head: "bbb222" };
   const calls: string[][] = [];
   h = harness({ prs: [a, b], state: { whenReady: { [a.url]: 1, [b.url]: 2 } }, sh: async (c) => {
     calls.push(c);
-    if (c.includes(".id")) h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
+    if (c.includes("checks")) h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
     return { code: c.includes("checks") ? 1 : 0, out: c.includes("checks") ? "[]" : c.includes("labels,files") ? `{"labels":[],"files":[]}` : "PR_ID" };
   } });
   await h.app.tickOnce();
   expect(calls.some((c) => c.includes("graphql"))).toBe(false);
-  expect(Object.keys(h.state.whenReady!)).toEqual([b.url]);
-  expect(h.tg.sent(topics.pr).at(-1)).toContain("Выключено");
+  expect(Object.keys(h.state.whenReady!)).toEqual([a.url, b.url]);
 });
 
 test("start_task refuses while off", async () => {

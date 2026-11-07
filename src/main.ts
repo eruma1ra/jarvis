@@ -8,6 +8,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { AGENTS, TOPICS } from "./agents";
 import { createApp, newState, type Config, type State, type Topics } from "./app";
 import { cronCallAllowed } from "./guard";
+import { github } from "./github";
 import { serve } from "./http";
 import { parseGithub, parseMail, parseSlack, type Item } from "./inbox";
 import { TICKET_FIELDS, parseTickets } from "./jira";
@@ -310,7 +311,7 @@ async function run() {
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg),
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg),
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });

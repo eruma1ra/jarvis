@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp, newState, type AppDeps } from "../src/app";
+import type { Hub } from "../src/github";
 import { telegram } from "../src/tg";
 
 export const OWNER = 7, GROUP = -100, STRANGER = 9;
@@ -36,6 +37,24 @@ export function fakeTelegram() {
     press: (data: string, from = OWNER) => ({ update_id: id++, callback_query: { id: "cb", from: { id: from }, data, message: { message_id: 1, chat: { id: GROUP } } } }),
     sent: (thread?: number) => calls.filter((c) => c.method === "sendMessage" && c.p.message_thread_id === thread).map((c) => c.p.text as string),
     buttons: () => calls.filter((c) => c.p.reply_markup && !String(c.p.text).startsWith("⏸")).at(-1)?.p.reply_markup.inline_keyboard.flat() as any[],
+  };
+}
+
+/** The warm GitHub client for tests: answers through the same `sh` the test scripted. The id of a PR is its url. */
+export function shHub(sh: AppDeps["sh"], prs: () => any[]): Hub {
+  const json = (r: { out: string }) => { try { return JSON.parse(r.out); } catch { return null; } };
+  return {
+    async read(urls) {
+      const out: Awaited<ReturnType<Hub["read"]>> = new Map();
+      await Promise.all(urls.map(async (url) => {
+        const [a, b, f] = await Promise.all([sh(["gh", "pr", "checks", url, "--json", "name,bucket"]), sh(["gh", "pr", "checks", url, "--required", "--json", "name,bucket"]), sh(["gh", "pr", "view", url, "--json", "labels,files"])]);
+        const all = json(a), info = json(f);
+        if (all) out.set(url, { id: url, head: prs().find((p) => p.url === url)?.head, checks: all, required: (json(b) ?? []).map((c: any) => c.name), labels: (info?.labels ?? []).map((l: any) => l.name), files: (info?.files ?? []).map((x: any) => x.path), moreChecks: false, moreFiles: false });
+      }));
+      return out;
+    },
+    ready: async (id) => { const r = await sh(["gh", "pr", "ready", id]); return { ok: r.code === 0, out: r.out }; },
+    enqueue: async (id, head) => { const r = await sh(["gh", "api", "graphql", id, head]); return { ok: r.code === 0, out: r.out }; },
   };
 }
 
@@ -87,10 +106,11 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
   const state = { ...newState(), ...o.state };
   let away = false;
   const cronCalls: any[] = [], shCalls: string[][] = [];
+  const sh: AppDeps["sh"] = o.sh ?? (async (c) => { shCalls.push(c); return { code: 0, out: c.includes("agents") ? "[]" : "" }; });
   const app = createApp({
     cfg: { ownerId: OWNER, groupId: GROUP, topics }, state, save() {}, tg, query: q.query as any, env: () => ({}), briefDir: join(dir, "brief"),
     jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {}, ...((o as any).files ? { files: (o as any).files } : {}), ...((o as any).inbox ? { inbox: (o as any).inbox } : {}), ...((o as any).jiraComments ? { jiraComments: (o as any).jiraComments } : {}),
-    sh: o.sh ?? (async (c) => { shCalls.push(c); return { code: 0, out: c.includes("agents") ? "[]" : "" }; }),
+    sh, hub: shHub(sh, () => o.prs ?? []),
     crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
     away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...((o as any).reflect ? { reflect: (o as any).reflect } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}), ...(o.exit ? { exit: o.exit } : {}), ...(o.booted ? { booted: o.booted } : {}),
   });

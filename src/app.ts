@@ -5,7 +5,8 @@ import { createSdkMcpServer, tool, type Options } from "@anthropic-ai/claude-age
 import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, MODELS, TOPICS, modelName, type Agent } from "./agents";
-import { board, bucket, canBypass, canLand, enqueue, esc, facts, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, seenFacts, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
+import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
+import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
 import { SECTIONS, browse, jiraCard, jiraCount, jiraHome, jiraSection, jiraStatuses, jiraTickets, loneTicket, sectionOf, sweepRows, type Section, type Ticket } from "./jira";
 import type { Fix } from "./reflect";
@@ -27,7 +28,7 @@ export const activeAlerts = (summary: string) =>
 export type AppDeps = {
   cfg: Required<Pick<Config, "ownerId" | "groupId" | "topics">> & Config; state: State; save: () => void; tg: Tg;
   query: SessionDeps["query"]; env: () => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
-  paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
+  paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; hub: Hub;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
   alerts?: () => Promise<string>; papercuts?: () => string[]; files?: string;
   said?: (sessionId: string) => string; // what a chat wrote itself in the last hours
@@ -262,7 +263,7 @@ export function createApp(d: AppDeps) {
     let clip: boolean | undefined;
     const out = ["🎛 <b>Пульт Jarvis</b>", state.off ? "🔴 Всё выключено" : "🟢 Всё работает", `✈️ Away: ${away ? "вкл, вопросы из Desktop идут сюда" : "выкл"}`];
     const [list, codex, memory, others] = await Promise.all([ // each read is slow alone: a press does not pay for them in turn
-      openPrs(d.paperclip, d.sh, { cached: true }).catch((e) => e as Error), d.sh(["pgrep", "-f", CODEX_MARK]), d.sh(["curl", "-sf", "-m", "2", MEMORY_HEALTH]), peers(),
+      openPrs(d.paperclip, d.hub, { cached: true }).catch((e) => e as Error), d.sh(["pgrep", "-f", CODEX_MARK]), d.sh(["curl", "-sf", "-m", "2", MEMORY_HEALTH]), peers(),
     ]);
     if (list instanceof Error) out.push(`🏭 Paperclip не отвечает: ${esc(String(list).slice(0, 100))}`);
     else {
@@ -308,7 +309,7 @@ export function createApp(d: AppDeps) {
   /** The agents: who works, on what, on which model. A press opens one. Nothing here starts by itself. */
   async function agentsPanel(): Promise<{ text: string; rows: Btn[][]; key: string }> {
     const all = crew(), seen = all.map((m) => dot(doingNow(m)));
-    const prs = await openPrs(d.paperclip, d.sh, { cached: true }).then((r) => r.prs, () => []);
+    const prs = await openPrs(d.paperclip, d.hub, { cached: true }).then((r) => r.prs, () => []);
     const n = (...states: string[]) => prs.filter((p) => states.includes(p.state)).length;
     const head = `🤖 <b>Агенты: ${all.length}</b>\n🔵 ${seen.filter((x) => x === "🔵").length} · ❓ ${seen.filter((x) => x === "❓").length} · 🟢 ${seen.filter((x) => x === "🟢").length} · 💤 ${seen.filter((x) => x === "💤").length}\n\n🔵 работает · ❓ ждёт тебя · 🟢 на связи · 💤 спит\n\n🔎 Codex (gpt-6.1-sol): ревью ${n("running", "queued")}, правки ${n("fixing", "fixq")}\n\nСами не стартуют. Не вливают и не пишут от твоего имени.\nНажми на агента: зачем он, что делает, какая модель.`;
     const rows: Btn[][] = all.map((m, i) => [{ label: `${seen[i]} ${m.icon} ${short(m.title, 26)} · ${shortModel(m)}`, data: `a:open:${m.key}` }]);
@@ -335,7 +336,7 @@ export function createApp(d: AppDeps) {
   const status = async () => (await panel()).text.replace(/<[^>]+>/g, "");
 
   const waiting = () => Object.keys(state.whenReady ?? {});
-  const listBoard = async (read: Read = { cached: true }) => board((await openPrs(d.paperclip, d.sh, read)).prs, clock(), waiting());
+  const listBoard = async (read: Read = { cached: true }) => board((await openPrs(d.paperclip, d.hub, read)).prs, clock(), waiting());
 
   /** A pinned list, rewritten in place: no notification, always current. */
   async function pinned(slot: "board" | "jira" | "inbox" | "agents", thread: number | undefined, b: { text: string; rows: Btn[][]; key: string }) {
@@ -400,7 +401,7 @@ export function createApp(d: AppDeps) {
    *  What touches deploy, CI, secrets or carries needs-human is asked about first, unless he saw that warning on the card he pressed. */
   async function land(pr: Pr, warned = false) {
     const done = () => (state.seen[pr.url] ??= []).push(`ready@${pr.head}`); // landed: no card inviting him to land it again
-    const f = warned ? undefined : await facts(pr, d.sh);
+    const f = warned ? undefined : pr.facts;
     if (!warned && (!f || f.sensitive || f.needsHuman)) {
       delete state.whenReady?.[pr.url];
       save();
@@ -414,18 +415,16 @@ export function createApp(d: AppDeps) {
       if (r.code === 0) done();
       return r.code === 0 ? "🔀 Влит" : `Не влился: ${r.out.slice(0, 150)}`;
     }
-    const v = await d.sh(["gh", "pr", "view", pr.url, "--json", "id", "-q", ".id"]);
-    if (isOff()) return "Выключено, не влил";
-    const r = v.code === 0 ? await enqueue(pr, v.out.trim(), d.sh) : v;
-    if (r.code === 0) done();
-    return r.code === 0 ? "🚀 В очереди" : `Не встал в очередь: ${r.out.slice(0, 150)}`;
+    const r = pr.id ? await d.hub.enqueue(pr.id, pr.head) : { ok: false, out: "GitHub не ответил" };
+    if (r.ok) done();
+    return r.ok ? "🚀 В очереди" : `Не встал в очередь: ${r.out.slice(0, 150)}`;
   }
 
   /** PRs he pressed 🚀 on, now clean and green. The checks are read fresh, and /off stops it at any step. */
   async function landWaiting() {
     const wish = state.whenReady ?? {};
     if (!Object.keys(wish).length) return;
-    const { prs, error } = await openPrs(d.paperclip, d.sh, { fresh: Object.keys(wish) });
+    const { prs, error } = await openPrs(d.paperclip, d.hub, { fresh: Object.keys(wish) });
     if (error) return; // an old copy lands nothing
     const say = (text: string) => tg.send(t.pr, text, undefined, { html: true });
     for (const url of Object.keys(wish)) {
@@ -452,11 +451,13 @@ export function createApp(d: AppDeps) {
     save();
   }
 
+  const leaveDraft = (pr: Pr) => (pr.id ? d.hub.ready(pr.id) : Promise.resolve({ ok: false, out: "GitHub не ответил" }));
+
   /** One door for every PR button. Everything that lands reads the checks fresh. */
   async function act(verb: string, url: string, head?: string) {
     if (verb === "review") { const r = await reviewsOne(d.paperclip, url); return r.ok ? "🔁 Ревью запущено" : `Не запустилось: ${r.status}`; }
     if (verb === "unland") { const had = !!state.whenReady?.[url]; delete state.whenReady?.[url]; save(); return had ? "✖️ Не вливаю" : "Уже ушёл: смотри PR"; }
-    const { prs, error } = await openPrs(d.paperclip, d.sh, { fresh: [url] }); // only the pressed PR: the others cost seconds each
+    const { prs, error } = await openPrs(d.paperclip, d.hub, { fresh: [url] }); // only the pressed PR
     if (isOff()) return "Выключено, не трогаю";
     if (error) return "GitHub не отвечает. Попробуй позже.";
     const pr = prs.find((p) => p.url === url);
@@ -465,15 +466,13 @@ export function createApp(d: AppDeps) {
     if (verb === "go" && !warned) return "PR изменился. Открой его заново.";
     if (verb === "ready") {
       if (!landing(pr) && !isReady(pr)) return `Рано: здесь выход из драфта вливает сам. Сейчас ${phase(pr)}`;
-      const r = await d.sh(["gh", "pr", "ready", url]);
+      const r = await leaveDraft(pr);
       delete state.seen[url]; save();
-      return r.code === 0 ? "📂 Открыт из драфта" : `Не открылся: ${r.out.slice(0, 150)}`;
+      return r.ok ? "📂 Открыт из драфта" : `Не открылся: ${r.out.slice(0, 150)}`;
     }
     if (verb === "bypass") {
       if (!head || !pr.head.startsWith(head)) return "PR изменился. Открой его заново.";
-      const f = await facts(pr, d.sh);
-      if (isOff()) return "Выключено, не трогаю";
-      if (!canBypass(pr, f)) return `Байпас сейчас нельзя: ${phase(pr)}`;
+      if (!canBypass(pr, pr.facts)) return `Байпас сейчас нельзя: ${phase(pr)}`;
       const r = await d.sh(["gh", "pr", "merge", url, "--admin", "--squash", "--match-head-commit", pr.head]);
       return r.code === 0 ? "⚡ Влит байпасом" : `Не влился: ${r.out.slice(0, 150)}`;
     }
@@ -488,8 +487,8 @@ export function createApp(d: AppDeps) {
     if (!landing(pr)) return "Этот PR вливается не отсюда.";
     if (onlyXcr(pr)) return "Блокирует только XCR: жми ⚡ Байпас.";
     if (pr.isDraft) {
-      const r = await d.sh(["gh", "pr", "ready", url]);
-      if (r.code !== 0) return `Не открылся: ${r.out.slice(0, 150)}`;
+      const r = await leaveDraft(pr);
+      if (!r.ok) return `Не открылся: ${r.out.slice(0, 150)}`;
       delete state.seen[url];
       pr.isDraft = false;
     }
@@ -718,19 +717,18 @@ export function createApp(d: AppDeps) {
         if (mine === view) await tg.edit(msg, b.text, b.rows);
       };
       const draw = async (note?: string) => {
-        const pr = (await openPrs(d.paperclip, d.sh, { cached: true })).prs.find((p) => p.url === url);
+        const pr = (await openPrs(d.paperclip, d.hub, { cached: true })).prs.find((p) => p.url === url);
         if (!pr) { hold(0); return redraw(); }
         hold(600_000);
         const worker = Object.values(state.sessions).find((r) => r.pr === url && !r.closed && r.thread);
-        const c = prCard(pr, waiting().includes(url), clock(), { ...(note ? { note } : {}), ...(seenFacts(pr) ? { facts: seenFacts(pr)! } : {}), ...(worker ? { topic: topicUrl(worker.thread!) } : {}) });
+        const c = prCard(pr, waiting().includes(url), clock(), { ...(note ? { note } : {}), ...(pr.facts ? { facts: pr.facts } : {}), ...(worker ? { topic: topicUrl(worker.thread!) } : {}) });
         await tg.edit(msg, c.text, c.rows);
       };
       /** The card at once, then this one PR read anew. */
       const open = async (note?: string) => {
         const mine = ++view;
         await draw(note);
-        const pr = (await openPrs(d.paperclip, d.sh, { fresh: [url] })).prs.find((p) => p.url === url);
-        if (pr) await facts(pr, d.sh);
+        await openPrs(d.paperclip, d.hub, { fresh: [url] });
         if (mine === view) await draw(note);
       };
       const repanel = async () => { const p = await panel(); await tg.edit(msg, p.text, p.rows); };
@@ -755,11 +753,16 @@ export function createApp(d: AppDeps) {
     }
     if (isOff() && what !== "unland") return void (await toast("Выключено"));
     void toast("⏳ Делаю");
-    return safely(async () => stamp(await act(what!, url, head), url));
+    return safely(async () => {
+      const shown = stamp("⏳ Делаю", url);
+      const result = await act(what!, url, head);
+      await shown;
+      await stamp(result, url);
+    });
   }
 
   async function onUpdate(u: any) {
-    if (u.callback_query) return onPress(u.callback_query);
+    if (u.callback_query) { const at = performance.now(); await onPress(u.callback_query); return log("press", String(u.callback_query.data).slice(0, 44), `${Math.round(performance.now() - at)} ms`); }
     const m = u.message;
     if (!m) return;
     if (!allowed(cfg, m.from, m.chat)) return void log("drop", `from ${m.from?.id} chat ${m.chat?.id}`);
@@ -800,7 +803,7 @@ export function createApp(d: AppDeps) {
     if (isOff()) return;
     await landWaiting();
     await tick({
-      paperclip: d.paperclip, sh: d.sh, seen: state.seen, asked: (state.asked ??= {}), log, board: liveBoard, waiting: waiting(), stopped: isOff, run: reviewStopped,
+      paperclip: d.paperclip, hub: d.hub, seen: state.seen, asked: (state.asked ??= {}), log, board: liveBoard, waiting: waiting(), stopped: isOff, run: reviewStopped,
       card: (text, url, b, kind) => tg.send(kind === "ask" ? t.questions : t.pr, text, [...(b?.length ? [b] : []), [{ label: "🌐 Открыть", url }]], { html: true }),
     });
     await liveAgents();

@@ -13,6 +13,8 @@ const LAND = "🚀 Merge when ready";
 const QUEUE = `card:ready:${LAND}`;
 const DRAFT = `card:ready:📂 Из драфта+${LAND}`;
 
+const quiet = { read: async () => new Map(), ready: async () => ({ ok: true, out: "" }), enqueue: async () => ({ ok: true, out: "" }) };
+
 test("decide table: quiet unless a PR is ready or needs him", () => {
   const table: [Partial<Pr>, typeof facts | undefined, string[]][] = [
     [{ isInMergeQueue: true }, facts, []],
@@ -154,7 +156,7 @@ test("tick: one action per head, a new head resets, no chatter at all, the list 
   const cards: string[] = [], boards: number[] = [];
   const d = {
     paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, log() {},
-    sh: async () => ({ code: 0, out: "x" }),
+    hub: quiet,
     card: async (t: string) => cards.push(t),
     board: async (p: Pr[]) => boards.push(p.length),
   };
@@ -169,15 +171,17 @@ test("tick: one action per head, a new head resets, no chatter at all, the list 
   srv.stop(true);
 });
 
-test("tick: facts failure never queues", async () => {
+test("tick: GitHub down never queues and never cards", async () => {
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ prs: [pr(NN)] }) });
-  const calls: string[][] = [];
+  const cards: string[] = [];
+  let queued = 0;
   await tick({
     paperclip: `http://127.0.0.1:${srv.port}`, seen: {}, log() {},
-    sh: async (c) => { calls.push(c); return { code: 1, out: "boom" }; },
-    card: async () => {},
+    hub: { ...quiet, read: async () => { throw new Error("boom"); }, enqueue: async () => { queued++; return { ok: true, out: "" }; } },
+    card: async (t) => void cards.push(t),
   });
-  expect(calls.some((c) => c.includes("graphql"))).toBe(false);
+  expect(queued).toBe(0);
+  expect(cards).toEqual([]);
   srv.stop(true);
 });
 

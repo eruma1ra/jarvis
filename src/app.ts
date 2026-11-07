@@ -588,11 +588,12 @@ export function createApp(d: AppDeps) {
       const who = crew().find((m) => m.key === ref || m.agent?.id === ref);
       const card = async () => { if (!who) return list(); hold(600_000); const m = crew().find((x) => x.key === who.key)!, c = agentCard(m); await tg.edit(msg, c.text, c.rows); };
       if (what === "panel") { void toast("Обновлено"); return list(); }
+      if (!who && what !== "all") { void toast("Этого агента уже нет"); return list(); }
       if (what === "open") { void toast(); return card(); }
-      if (what === "model" && who) { void toast(); hold(600_000); const c = modelCard(who); return void (await tg.edit(msg, c.text, c.rows)); }
-      if (what === "set" && who) {
+      if (what === "model") { void toast(); hold(600_000); const c = modelCard(who!); return void (await tg.edit(msg, c.text, c.rows)); }
+      if (what === "set") {
         const pick = MODELS[Number(head)];
-        const rec = who.rec ?? (who.agent ? agentDesk(who.agent) : undefined);
+        const rec = who!.rec ?? (who!.agent ? agentDesk(who!.agent) : undefined);
         if (pick && rec) sessions.setModel(rec, pick[0]);
         void toast(pick ? `🧠 ${pick[1]}` : undefined);
         return card();
@@ -603,9 +604,9 @@ export function createApp(d: AppDeps) {
         return card();
       }
       if (isOff()) return void (await toast("Выключено. Сначала включи."));
-      const list2 = AGENTS.filter((a) => t[a.id] && (what === "all" || a.id === ref));
-      if (what === "stop") for (const a of list2) { sessions.stop(agentDesk(a)); await cards.cancelThread(t[a.id]); }
-      else list2.filter((a) => !agentDesk(a).busy).forEach((a) => sessions.send(agentDesk(a), goText(a)));
+      const chosen = AGENTS.filter((a) => t[a.id] && (what === "all" || a.id === ref));
+      if (what === "stop") for (const a of chosen) { sessions.stop(agentDesk(a)); await cards.cancelThread(t[a.id]); }
+      else chosen.filter((a) => !agentDesk(a).busy).forEach((a) => sessions.send(agentDesk(a), goText(a)));
       void toast(what === "stop" ? "⏹ Остановлен" : what === "all" ? "🚀 Запущены" : "▶️ Запущен");
       return what === "all" ? list() : card();
     }

@@ -9,6 +9,7 @@ import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr
 import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
 import { SECTIONS, browse, jiraCard, jiraCount, jiraHome, jiraSection, jiraStatuses, jiraTickets, loneTicket, sectionOf, sweepRows, type Section, type Ticket } from "./jira";
+import type { Cloud } from "./cloud";
 import type { Fix } from "./reflect";
 import { sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
@@ -17,7 +18,7 @@ import type { Tg } from "./tg";
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboards?: Record<string, string> };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -36,12 +37,19 @@ export type AppDeps = {
   booted?: string; exit?: () => void; // the commit this process runs, and how it leaves so that KeepAlive starts the new code
   tickets?: () => Promise<Ticket[]>;
   reflect?: (recs: Rec[], since: number) => Promise<Fix[]>; // twice a day: how the agents worked, and what to change
+  judge?: (rec: Rec) => Promise<{ done: boolean; why: string }>; // is a quiet task over?
+  cloud?: Cloud; // work that does not need this Mac
   log: (...a: unknown[]) => void;
 };
 
 const CODEX_MARK = "cache/jarvis-codex/out"; // the -o path in the command line of every Codex worker
 const SWEEP = [9, 18]; // Jira sweep hours, Vladivostok
 const REFLECT = [8, 20]; // the look at the agents, Vladivostok: after the night, after the day
+const KEEP_DONE = 24 * 3_600_000, QUIET = 3 * 3_600_000, ABANDONED = 72 * 3_600_000; // a finished task stays a day to be read; a quiet one gets a look; nothing lies open for ever
+const SLEPT = 10 * 60_000; // the tick runs every 2 minutes: a gap this long means the Mac slept
+const LOOP = /^\/loop(?:@\w+)?\s+(?:stop|стоп|(\d+)\s*(m|min|м|мин|h|ч)\w*\s+([\s\S]+))$/i;
+const AWAY_ON = /^(?:away|включи away|режим away|уезжаю|я уехал|я уезжаю|за рулём|пиши в телегу)\.?$/i, AWAY_OFF = /^(?:выключи away|я вернулся|я дома|я за компом)\.?$/i;
+const TG_NOTE = "Ответ пойдёт в Telegram: коротко, без кода, секретов и персональных данных, только статусы и ссылки.";
 const MEMORY_HEALTH = "http://127.0.0.1:9077/health"; // local Hindsight, LaunchAgent local.hindsight
 const SWITCH = /^\/(on|off)(?:@\w+)?(?:\s|$)/i; // /OFF or /off сейчас must never reach an agent
 const COMMAND = /^\/(status|away|review|prs|jira|agents|menu|start)(?:@\w+)?(?:\s+(\S+))?\s*$/;
@@ -82,7 +90,7 @@ export function createApp(d: AppDeps) {
 
   const sessions = makeSessions({
     tg, cards, chat, query: d.query, recs: () => state.sessions, save, env: d.env, claudePath: d.claudePath,
-    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, off: isOff, limit: noteLimit,
+    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot,
     door: (rec) => (rec.self ? { thread: rec.thread } : { thread: t.questions, ...(rec.thread ? { link: topicUrl(rec.thread) } : {}), at: (msg) => `${topicUrl(t.questions)}/${msg}` }),
   });
 
@@ -219,7 +227,13 @@ export function createApp(d: AppDeps) {
       });
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
-        async (a) => { await tg.send(rec.thread, a.summary, undefined, { md: true }); sessions.finish(rec); return ok("тема закроется в конце хода"); });
+        async (a) => {
+          await tg.send(rec.thread, a.summary, undefined, { md: true });
+          await tg.send(t.work, `✅ ${rec.title}: ${a.summary}`, undefined, { md: true, quiet: true });
+          rec.doneAt = Date.now();
+          sessions.finish(rec);
+          return ok("тема закроется в конце хода и удалится через сутки");
+        });
       return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post, say] }) };
     }
     const start = tool("start_task", "Завести задачу: своя тема и своя сессия. repo = папка в ~/Documents/Job.",
@@ -261,7 +275,7 @@ export function createApp(d: AppDeps) {
   async function panel(): Promise<{ text: string; rows: Btn[][] }> {
     const away = d.away.get();
     let clip: boolean | undefined;
-    const out = ["🎛 <b>Пульт Jarvis</b>", state.off ? "🔴 Всё выключено" : "🟢 Всё работает", `✈️ Away: ${away ? "вкл, вопросы из Desktop идут сюда" : "выкл"}`];
+    const out = ["🎛 <b>Пульт Jarvis</b>", state.off ? "🔴 Всё выключено" : "🟢 Всё работает", `✈️ Away: ${away ? "вкл, вопросы из Desktop идут сюда" : "выкл"}`, ...(state.autopilot ? ["🛫 Автопилот: агенты решают сами, вопросов не будет"] : [])];
     const [list, codex, memory, others] = await Promise.all([ // each read is slow alone: a press does not pay for them in turn
       openPrs(d.paperclip, d.hub, { cached: true }).catch((e) => e as Error), d.sh(["pgrep", "-f", CODEX_MARK]), d.sh(["curl", "-sf", "-m", "2", MEMORY_HEALTH]), peers(),
     ]);
@@ -286,7 +300,8 @@ export function createApp(d: AppDeps) {
     if (live.length) out.push("", "<b>Сессии</b>", ...live);
     return { text: out.join("\n"), rows: [
       [state.off ? { label: "🟢 Включить всё", data: "u:on" } : { label: "🔴 Выключить всё", data: "u:off" }],
-      [{ label: `✈️ Away: ${away ? "выключить" : "включить"}`, data: "u:away" }, { label: "🔁 Ревью всем", data: "u:reviewall" }],
+      [{ label: `✈️ Away: ${away ? "выключить" : "включить"}`, data: "u:away" }, { label: `🛫 Автопилот: ${state.autopilot ? "выключить" : "включить"}`, data: "u:auto" }],
+      [{ label: "🔁 Ревью всем", data: "u:reviewall" }],
       [{ label: "📋 Мои PR", data: "u:prs" }, { label: "🎫 Jira", data: "u:jira" }, { label: "🤖 Агенты", data: "u:agents" }],
       [...(clip === undefined ? [] : [clip ? { label: "⏸ Пауза Paperclip", data: "u:clip:off" } : { label: "▶️ Включить Paperclip", data: "u:clip:on" }]), { label: "🔄 Обновить", data: "u:panel" }],
     ] };
@@ -318,13 +333,15 @@ export function createApp(d: AppDeps) {
   }
   function agentCard(m: Member): { text: string; rows: Btn[][] } {
     const now = doingNow(m), busy = !!m.rec?.busy;
+    const loop = state.loops?.[m.key];
     const text = [
       `${dot(now)} ${m.icon} <b>${esc(m.title)}</b>`, "", `Зачем: ${esc(m.why)}`, `Сейчас: ${esc(now)}`, `Модель: ${esc(modelName(sessions.model(m.rec)))}`,
-      ...(m.rec?.at ? [`Последний ответ: ${clock(m.rec.at)}`] : []), "", `<i>Обновлено ${clock()}</i>`,
+      ...(m.rec?.at ? [`Последний ответ: ${clock(m.rec.at)}`] : []), ...(loop ? [`🔁 Каждые ${Math.round(loop.every / 60_000)} мин: ${esc(short(loop.text, 80))}`] : []), "", `<i>Обновлено ${clock()}</i>`,
     ].join("\n");
     const thread = m.rec?.thread ?? (m.agent ? t[m.agent.id] : undefined);
     return { text, rows: [
       ...(busy ? [[{ label: "⏹ Остановить", data: `a:halt:${m.key}`, style: "danger" as const }]] : m.agent ? [[{ label: "▶️ Запустить", data: `a:go:${m.agent.id}`, style: "success" as const }]] : []),
+      ...(loop ? [[{ label: "⏹ Остановить цикл", data: `a:unloop:${m.key}` }]] : []),
       [{ label: "🧠 Сменить модель", data: `a:model:${m.key}` }, ...(thread ? [{ label: "💬 Тема", url: topicUrl(thread) }] : [])],
       [{ label: "⬅️ Все агенты", data: "a:panel" }, { label: "🔄 Обновить", data: `a:open:${m.key}` }],
     ] };
@@ -521,6 +538,7 @@ export function createApp(d: AppDeps) {
     if (cmd === "prs") { const b = await listBoard().catch(() => null); boardHeld = 0; return void (await (b ? bring("board", t.pr, thread, b) : tg.send(thread, "Paperclip не отвечает."))); }
     if (cmd === "reviewall") { const r = await reviewsAll(d.paperclip).catch(() => null); return void (await tg.send(thread, r?.ok ? "🔁 Ревью запущено на всех PR" : "Ревью не запустилось.")); }
     if (cmd === "jira") return openJira(thread);
+    if (cmd === "auto") { state.autopilot = !state.autopilot; save(); return void (await tg.send(thread, state.autopilot ? "🛫 Автопилот включён: агенты решают сами." : "🛫 Автопилот выключен.")); }
     if (cmd === "agents") { agentsHeld = 0; return void (await bring("agents", t.agents, thread, await agentsPanel())); }
     if (cmd === "menu" || cmd === "start") return menu(thread);
     if (cmd === "review") return review(thread, arg);
@@ -554,13 +572,67 @@ export function createApp(d: AppDeps) {
       if (key === "⏹ остановить") { sessions.stop(agentDesk(agent)); await cards.cancelThread(thread); return void (await tg.send(thread, "⏹ Остановлен.")); }
       return sessions.send(agentDesk(agent), text);
     }
-    const fixed = thread === t.pr ? "PR" : thread === t.questions ? "Вопросы" : thread === t.alerts ? "Алерты" : thread === t.agents ? "Агенты" : null;
-    if (fixed) return sessions.send(desk(thread, fixed), text);
-    const rec = (state.sessions[String(thread)] ??= {
-      key: String(thread), thread, cwd: `${d.jobDir}/neuronet`, kind: "task", busy: false,
-      title: m.reply_to_message?.forum_topic_created?.name ?? `Тема ${thread}`,
-    });
+    if (thread && thread === t.cloud) return askCloud(thread, text);
+    const rec = deskIn(thread, m.reply_to_message?.forum_topic_created?.name);
+    if (rec.doneAt) { delete rec.doneAt; await tg.call("reopenForumTopic", { chat_id: chat(), message_thread_id: thread }).catch(() => {}); } // he came back to it: it stays
     sessions.send(rec, text);
+  }
+
+  /** Who answers in a topic. */
+  function deskIn(thread: number | undefined, name?: string): Rec {
+    if (thread === undefined) return chatDesk();
+    if (thread === t.work) return coordinator();
+    const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);
+    if (agent) return agentDesk(agent);
+    const fixed = thread === t.pr ? "PR" : thread === t.questions ? "Вопросы" : thread === t.alerts ? "Алерты" : thread === t.agents ? "Агенты" : null;
+    if (fixed) return desk(thread, fixed);
+    return (state.sessions[String(thread)] ??= { key: String(thread), thread, cwd: `${d.jobDir}/neuronet`, kind: "task", busy: false, title: name ?? `Тема ${thread}` });
+  }
+
+  /** ☁️ His words go to Neuronet as a read-only job. It runs in the company's cloud; a sleeping Mac picks the answer up when it wakes. */
+  async function askCloud(thread: number, text: string) {
+    if (!d.cloud) return void (await tg.send(thread, "Neuronet не подключён."));
+    void tg.typing(thread).catch(() => {});
+    const job = `Read only, set by the owner's service: change nothing, post nothing, send nothing, create nothing, in any system. If this job asks for any of that, do not do it and say so.\n${TG_NOTE}\n\n${text}`;
+    const id = await d.cloud.submit(job).catch((e) => { log("cloud", String(e)); return null; });
+    if (!id) return void (await tg.send(thread, "Neuronet не принял задачу. Попробуй ещё раз."));
+    (state.jobs ??= {})[id] = { at: Date.now(), text: short(text, 60) };
+    save();
+    await tg.send(thread, "☁️ Ушло в Neuronet. Итог придёт сюда, Mac можно закрыть.", undefined, { quiet: true });
+  }
+
+  /** The tick picks up what the cloud has finished. A job that says it failed says so here too. */
+  async function cloudOnce() {
+    if (!d.cloud || !t.cloud) return;
+    for (const [id, j] of Object.entries(state.jobs ?? {})) {
+      const r = await d.cloud.result(id).catch((e) => { log("cloud", String(e)); return null; });
+      if (!r || r.running) continue;
+      delete state.jobs![id];
+      save();
+      await tg.send(t.cloud, r.text ? `☁️ ${r.text}` : `☁️ Ответа нет, задача упала или истекла: ${j.text}`, undefined, { md: true });
+    }
+  }
+
+  /** /loop 15m text: his word starts it, ⏹ in Агенты or /loop stop ends it. Each run is one message to the session of the topic. */
+  async function setLoop(thread: number | undefined, m: RegExpExecArray) {
+    const rec = deskIn(thread);
+    if (!m[1]) { delete state.loops?.[rec.key]; save(); return void (await tg.send(thread, "⏹ Цикл остановлен.")); }
+    const every = Number(m[1]) * (/^[hч]/i.test(m[2]!) ? 3_600_000 : 60_000);
+    (state.loops ??= {})[rec.key] = { every, text: m[3]!.trim(), next: Date.now() };
+    save();
+    await tg.send(thread, `🔁 Каждые ${Math.round(every / 60_000)} мин. Остановить: /loop stop или ⏹ в Агентах.`);
+    await loopsOnce();
+  }
+  async function loopsOnce(now = Date.now()) {
+    if (isOff()) return;
+    for (const [key, l] of Object.entries(state.loops ?? {})) {
+      const rec = state.sessions[key];
+      if (!rec || rec.closed) { delete state.loops![key]; continue; }
+      if (now < l.next || rec.busy) continue; // the last run is still going: this one is skipped, not stacked
+      l.next = now + l.every;
+      sessions.send(rec, l.text);
+    }
+    save();
   }
 
   async function onPress(cb: any) {
@@ -597,6 +669,7 @@ export function createApp(d: AppDeps) {
         void toast(pick ? `🧠 ${pick[1]}` : undefined);
         return card();
       }
+      if (what === "unloop") { delete state.loops?.[who!.key]; save(); void toast("⏹ Цикл остановлен"); return card(); }
       if (what === "halt") {
         if (who?.rec) { sessions.stop(who.rec); await cards.cancelThread(who.rec.thread); }
         void toast("⏹ Остановлен");
@@ -740,6 +813,7 @@ export function createApp(d: AppDeps) {
       if (what === "jira") { void toast(); return onCommand("jira", thread); }
       if (what === "off" || what === "on") { const done = onCommand(what, thread); await toast(what === "off" ? "Выключаю" : "Включаю"); await done; await chain; return repanel(); }
       if (what === "away") { d.away.set(!d.away.get()); if (!d.away.get()) await cards.cancelDesktop(); await toast(d.away.get() ? "Away включён" : "Away выключен"); return repanel(); }
+      if (what === "auto") { state.autopilot = !state.autopilot; save(); void toast(state.autopilot ? "🛫 Автопилот включён" : "🛫 Автопилот выключен"); return repanel(); }
       if (isOff() && what !== "unland") return void (await toast("Выключено. Сначала включи."));
       if (what === "clip") return safely(async () => { await post(d.paperclip, "/conveyor/power", { on: ref === "on" }); await toast(ref === "on" ? "▶️ Paperclip включён" : "⏸ Paperclip на паузе"); await repanel(); });
       if (what === "reviewall") { const r = await reviewsAll(d.paperclip); return void (await toast(r.ok ? "🔁 Ревью запущено на всех PR" : `Не запустилось: ${r.status}`)); }
@@ -772,6 +846,14 @@ export function createApp(d: AppDeps) {
     const cmd = COMMAND.exec(m.text ?? "");
     if (cmd) return onCommand(cmd[1]!, where, cmd[2]);
     const said = (m.text ?? "").trim();
+    const loop = LOOP.exec(said);
+    if (loop) return setLoop(where, loop);
+    if (AWAY_ON.test(said) || AWAY_OFF.test(said)) {
+      const on = AWAY_ON.test(said);
+      d.away.set(on);
+      if (!on) await cards.cancelDesktop();
+      return void (await tg.send(where, on ? "✈️ Away включён: вопросы из Desktop идут сюда." : "✈️ Away выключен: вопросы снова в приложении."));
+    }
     const tidy = () => void tg.call("deleteMessage", { chat_id: chat(), message_id: m.message_id }).catch(() => {}); // a press of a bottom button is not a message worth keeping
     const section = SECTION_WORDS[said.toLowerCase()];
     if (section) { tidy(); return openJira(where, section); }
@@ -800,6 +882,9 @@ export function createApp(d: AppDeps) {
   }
 
   async function tickOnce() {
+    const now = Date.now(), gap = now - (state.alive ?? now);
+    state.alive = now;
+    if (gap > SLEPT) await tg.send(t.alerts, `💤 Mac спал ${Math.round(gap / 60_000)} мин. В это время кнопки и агенты не работали.`, undefined, { quiet: true }).catch((e) => log("slept", String(e)));
     if (isOff()) return;
     await landWaiting();
     await tick({
@@ -807,6 +892,8 @@ export function createApp(d: AppDeps) {
       card: (text, url, b, kind) => tg.send(kind === "ask" ? t.questions : t.pr, text, [...(b?.length ? [b] : []), [{ label: "🌐 Открыть", url }]], { html: true }),
     });
     await liveAgents();
+    await loopsOnce();
+    await cloudOnce();
     save();
   }
 
@@ -825,6 +912,39 @@ export function createApp(d: AppDeps) {
     const lines = d.papercuts?.() ?? [];
     if (lines.length) await tg.send(t.infra, `🧰 Есть что разобрать:\n${lines.map((x) => `▫️ ${x}`).join("\n")}`, [[{ label: "▶️ Разобрать", data: "a:go:infra", style: "success" }]]);
     state.infraDay = day; // after the send: a failed card comes again
+    save();
+  }
+
+  /** A finished task leaves by itself: one line in Работа, the topic closes, a day later it goes with its record. The transcript stays on disk. */
+  async function closeTask(r: Rec, why: string) {
+    r.doneAt = Date.now();
+    sessions.finish(r);
+    await tg.call("closeForumTopic", { chat_id: chat(), message_thread_id: r.thread }).catch((e) => log("close", String(e)));
+    await tg.send(t.work, `🧹 ${r.title}: ${why}`, undefined, { quiet: true });
+  }
+
+  /** Every 15 min. Fixed topics are never touched. A PR says itself when its task is over; for the rest Haiku reads the last report. */
+  async function cleanOnce(now = Date.now()) {
+    if (isOff()) return;
+    const tasks = Object.values(state.sessions).filter((r) => r.kind === "task" && r.thread);
+    for (const r of tasks.filter((x) => x.closed)) {
+      r.doneAt ??= now;
+      if (now - r.doneAt < KEEP_DONE) continue;
+      await tg.call("deleteForumTopic", { chat_id: chat(), message_thread_id: r.thread }).catch((e) => log("delete topic", String(e)));
+      delete state.sessions[r.key];
+    }
+    const open = tasks.filter((x) => !x.closed && !x.busy && !cards.waits(x.thread));
+    const prs = open.flatMap((r) => (r.pr ? [r.pr] : []));
+    const read = prs.length ? await d.hub.read(prs).catch(() => new Map<string, { state: string }>()) : new Map<string, { state: string }>();
+    for (const r of open) {
+      const pr = r.pr ? read.get(r.pr) : undefined;
+      if (pr && pr.state !== "OPEN") { await closeTask(r, pr.state === "MERGED" ? "PR влит." : "PR закрыт."); continue; }
+      r.at ??= now;
+      if (r.pr || now - r.at < QUIET || now - (r.looked ?? 0) < QUIET) continue;
+      r.looked = now;
+      const v = now - r.at >= ABANDONED ? { done: true, why: "Трое суток без движения." } : await d.judge?.(r).catch((e) => { log("judge", String(e)); return undefined; });
+      if (v?.done) await closeTask(r, v.why || "Сделано.");
+    }
     save();
   }
 
@@ -943,6 +1063,6 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { tell, offer, boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, reflectOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { tell, offer, boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

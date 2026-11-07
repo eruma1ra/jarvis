@@ -67,6 +67,6 @@ export function cards(tg: Tg, chat: () => number) {
   const cancel = (which: (c: Card) => boolean = () => true) =>
     Promise.all([...open.values()].filter(which).map((c) => close(c, null, "отменено")));
 
-  return { ask, approve, press, reply, cancel, count: () => open.size, cancelDesktop: () => cancel((c) => c.desktop), cancelThread: (t?: number) => cancel((c) => c.home === t) };
+  return { ask, approve, press, reply, cancel, count: () => open.size, waits: (thread?: number) => [...open.values()].some((c) => c.home === thread), cancelDesktop: () => cancel((c) => c.desktop), cancelThread: (t?: number) => cancel((c) => c.home === t) };
 }
 export type Cards = ReturnType<typeof cards>;

@@ -25,6 +25,7 @@ export const TOPICS: Record<string, { keys: string[][] | null; role: string }> =
   questions: { keys: null, role: "Вопросы: сюда агенты приходят за решением." },
   alerts: { keys: null, role: "Алерты: что надо разобрать." },
   agents: { keys: null, role: "Агенты: кто что делает, зачем и на какой модели. Здесь же выбор модели." },
+  cloud: { keys: null, role: "Neuronet: пиши сюда, работа идёт в облаке компании, сон Mac её не остановит. Только чтение. Итог придёт сюда." },
   factory: { keys: AGENT_KEYS, role: "AI Factory: разбор упавших заказов." },
   infra: { keys: AGENT_KEYS, role: "Инфра: хуки, скиллы, настройки." },
   models: { keys: AGENT_KEYS, role: "Модели: кроны, пикер, выбор моделей." },

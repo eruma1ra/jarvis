@@ -249,9 +249,9 @@ test("a ready PR goes to the queue only on the press, and merges with the head p
   await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet-automations#2"));
   await h.settle();
   expect(h.tg.sent(topics.pr)).toEqual([]);
-  const stamps = h.tg.calls.filter((c) => c.method === "editMessageReplyMarkup").map((c) => c.p.reply_markup.inline_keyboard[0][0].text);
-  expect(stamps[0]).toContain("В очереди");
-  expect(stamps[1]).toContain("Влит");
+  const stamps = h.tg.calls.filter((c) => c.method === "editMessageReplyMarkup").map((c) => c.p.reply_markup.inline_keyboard[0][0].text as string).filter((x) => !x.includes("Делаю"));
+  expect(stamps.join()).toContain("В очереди");
+  expect(stamps.join()).toContain("Влит");
 });
 
 test("list to card and back: a press opens the PR, an action stays on it, the tick leaves the pinned card alone", async () => {
@@ -1299,4 +1299,129 @@ test("what he wrote while a session worked survives a restart and reaches it on 
   expect(said[0]).toContain("Служба перезапустилась");
   expect(said[0]).toContain("Он ещё написал: можно ли лить?");
   expect(h.state.sessions["3"].queue).toEqual([]);
+});
+
+test("a finished task leaves by itself: a line in Работа, closed now, gone a day later; fixed topics are never touched", async () => {
+  const day = 24 * 3_600_000, hour = 3_600_000, now = Date.UTC(2026, 10, 7, 12);
+  const pr = { url: "https://github.com/xsolla/x/pull/1", head: "a", prState: "MERGED" };
+  const task = (key: string, o: any) => ({ key, thread: Number(key), title: `T${key}`, cwd: "/tmp", kind: "task", busy: false, ...o });
+  h = harness({
+    prs: [pr], sh: async (c) => ({ code: c.includes("checks") ? 1 : 0, out: "[]" }),
+    state: { sessions: {
+      "61": task("61", { closed: true, doneAt: now - day - 1 }), "62": task("62", { closed: true, doneAt: now - hour }), "63": task("63", { pr: pr.url, at: now }),
+      "64": task("64", { sessionId: "s", at: now - 4 * hour }), "65": task("65", { sessionId: "w", at: now - 4 * hour }), "66": task("66", { at: now - 80 * hour }), "67": task("67", { at: now - hour }),
+      "2": { key: "2", thread: 2, title: "Работа", cwd: "/tmp", kind: "coordinator", busy: false, at: now - 90 * hour },
+    } },
+    judge: async (r: any) => (r.key === "64" ? { done: true, why: "Отчёт сдан." } : { done: false, why: "" }),
+  } as any);
+  await h.app.cleanOnce(now);
+  const deleted = h.tg.calls.filter((c) => c.method === "deleteForumTopic").map((c) => c.p.message_thread_id);
+  const closed = h.tg.calls.filter((c) => c.method === "closeForumTopic").map((c) => c.p.message_thread_id);
+  expect(deleted).toEqual([61]);
+  expect(h.state.sessions["61"]).toBeUndefined();
+  expect(closed.sort()).toEqual([63, 64, 66]);
+  expect(h.tg.sent(topics.work).join("\n")).toContain("T63: PR влит.");
+  expect(h.tg.sent(topics.work).join("\n")).toContain("T64: Отчёт сдан.");
+  expect(h.state.sessions["65"].closed).toBeFalsy();
+  expect(h.state.sessions["67"].closed).toBeFalsy();
+  expect(h.state.sessions["2"].closed).toBeFalsy();
+  await h.app.cleanOnce(now + 60_000); // a task that waits for him is not asked about again at once
+  expect(h.state.sessions["65"].looked).toBe(now);
+  await h.app.onUpdate(h.tg.text("ещё", topic(64))); // he came back: it stays
+  await h.settle();
+  expect(h.state.sessions["64"].doneAt).toBeUndefined();
+  expect(h.tg.calls.some((c) => c.method === "reopenForumTopic" && c.p.message_thread_id === 64)).toBe(true);
+});
+
+test("finish_task leaves its line in Работа and a date for the cleaner", async () => {
+  let done: any;
+  h = harness({ turn: async function* (_t, o) { done = o.mcpServers.jarvis; yield result("ok"); } });
+  const rec = await h.app.startTask({ title: "Разбор", repo: "neuronet", prompt: "y" });
+  await h.settle();
+  const tool = done.instance._registeredTools.finish_task;
+  await tool.handler({ summary: "итог" }, {});
+  await h.settle();
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Разбор: итог");
+  expect(rec.doneAt).toBeGreaterThan(0);
+  expect(rec.closed).toBe(true);
+});
+
+test("autopilot: a question comes back as «decide yourself», a write still waits for his press", async () => {
+  const seen: any[] = [];
+  h = harness({ turn: async function* (_t, o) {
+    seen.push(await o.canUseTool("AskUserQuestion", { questions: [{ question: "Что?", options: [{ label: "A" }] }] }, {}));
+    seen.push(await Promise.race([o.hooks.PreToolUse[0].hooks[0]({ tool_name: "mcp__s__slack_send_message", tool_input: { channel_id: "C1", message: "x" } }), Bun.sleep(30).then(() => "waits")]));
+    yield result("ok");
+  } });
+  await h.app.onUpdate(h.tg.press("u:auto"));
+  expect(h.state.autopilot).toBe(true);
+  await h.app.onUpdate(h.tg.text("спроси", topic(topics.work)));
+  await h.settle();
+  expect(seen[0]).toMatchObject({ behavior: "deny" });
+  expect(seen[0].message).toContain("Реши сам");
+  expect(seen[1]).toBe("waits");
+  await h.app.onUpdate(h.tg.press("u:auto"));
+  expect(h.state.autopilot).toBe(false);
+});
+
+test("/loop: his word starts it, a busy session skips a round, stop and ⏹ end it", async () => {
+  const said: string[] = [];
+  let release = () => {};
+  h = harness({ turn: async function* (t) { said.push(t); await new Promise<void>((r) => (release = r)); yield result("ok"); } });
+  await h.app.onUpdate(h.tg.text("/loop 15m посмотри CI", topic(topics.work)));
+  await h.settle();
+  expect(said).toEqual(["посмотри CI"]);
+  const loop = h.state.loops!["2"]!;
+  expect(loop.every).toBe(15 * 60_000);
+  loop.next = 0;
+  await h.app.tickOnce(); // the last round still runs
+  await h.settle();
+  expect(said.length).toBe(1);
+  release();
+  await h.settle();
+  loop.next = 0;
+  await h.app.tickOnce();
+  await h.settle();
+  expect(said.length).toBe(2);
+  release();
+  await h.settle();
+  await h.app.onUpdate(h.tg.text("/loop stop", topic(topics.work)));
+  expect(h.state.loops).toEqual({});
+});
+
+test("away by words, on and off", async () => {
+  h = harness();
+  await h.app.onUpdate(h.tg.text("Уезжаю", topic(topics.work)));
+  await h.settle();
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Away включён");
+  expect(h.q.started.length).toBe(0);
+  await h.app.onUpdate(h.tg.text("я вернулся", topic(topics.work)));
+  await h.settle();
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Away выключен");
+});
+
+test("☁️ his words go to Neuronet read-only, the tick brings the answer back, a failed one says so", async () => {
+  const jobs: string[] = [];
+  let answer: any = { running: true, text: "" };
+  h = harness({ cloud: { submit: async (j: string) => { jobs.push(j); return "job-1"; }, result: async () => answer } } as any);
+  await h.app.onUpdate(h.tg.text("кто владелец X?", topic(topics.cloud)));
+  await h.settle();
+  expect(h.q.started.length).toBe(0);
+  expect(jobs[0]).toStartWith("Read only");
+  expect(jobs[0]).toEndWith("кто владелец X?");
+  expect(h.tg.sent(topics.cloud).at(-1)).toContain("Ушло в Neuronet");
+  await h.app.tickOnce();
+  expect(Object.keys(h.state.jobs!)).toEqual(["job-1"]);
+  answer = { running: false, text: "Владелец Y." };
+  await h.app.tickOnce();
+  expect(h.tg.sent(topics.cloud).at(-1)).toContain("Владелец Y.");
+  expect(h.state.jobs).toEqual({});
+});
+
+test("a long gap between ticks says the Mac slept", async () => {
+  h = harness({ state: { alive: Date.now() - 30 * 60_000 } });
+  await h.app.tickOnce();
+  expect(h.tg.sent(topics.alerts).at(-1)).toContain("Mac спал 30 мин");
+  await h.app.tickOnce();
+  expect(h.tg.sent(topics.alerts).length).toBe(1);
 });

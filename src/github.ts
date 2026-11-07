@@ -2,7 +2,7 @@
 import type { Check } from "./conveyor";
 
 /** moreChecks, moreFiles: a list was cut, so it cannot be trusted. */
-export type PrRead = { id: string; head: string; checks: Check[]; required: string[]; labels: string[]; files: string[]; moreChecks: boolean; moreFiles: boolean };
+export type PrRead = { id: string; state: string; head: string; checks: Check[]; required: string[]; labels: string[]; files: string[]; moreChecks: boolean; moreFiles: boolean };
 export type Done = { ok: boolean; out: string };
 export type Hub = {
   /** One request for all of them. A PR that could not be read is missing from the answer. */
@@ -12,7 +12,7 @@ export type Hub = {
 };
 
 const PR_URL = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/;
-const fields = (n: number) => `pullRequest(number:${n}){id headRefOid labels(first:50){nodes{name}} files(first:100){pageInfo{hasNextPage} nodes{path}}
+const fields = (n: number) => `pullRequest(number:${n}){id state headRefOid labels(first:50){nodes{name}} files(first:100){pageInfo{hasNextPage} nodes{path}}
   commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename
     ...on CheckRun{name status conclusion startedAt isRequired(pullRequestNumber:${n}) checkSuite{workflowRun{event workflow{name}}}}
     ...on StatusContext{context state createdAt isRequired(pullRequestNumber:${n})}}}}}}}}`;
@@ -42,7 +42,7 @@ export function parsePr(p: any): PrRead {
     name: String(n.name ?? n.context), bucket: bucketOf(n.state ?? (n.status === "COMPLETED" ? n.conclusion : n.status) ?? ""), required: !!n.isRequired,
   }));
   return {
-    id: p.id, head: p.headRefOid, checks: checks.map(({ name, bucket }) => ({ name, bucket })), required: checks.filter((c) => c.required).map((c) => c.name),
+    id: p.id, state: p.state, head: p.headRefOid, checks: checks.map(({ name, bucket }) => ({ name, bucket })), required: checks.filter((c) => c.required).map((c) => c.name),
     labels: p.labels.nodes.map((l: any) => l.name), files: p.files.nodes.map((f: any) => f.path),
     moreChecks: !!rollup?.pageInfo?.hasNextPage, moreFiles: !!p.files.pageInfo.hasNextPage,
   };

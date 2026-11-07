@@ -4,7 +4,7 @@ import { bucketOf, github, parsePr } from "../src/github";
 const run = (name: string, conclusion: string | null, startedAt: string, isRequired = false, workflow = "CI") =>
   ({ __typename: "CheckRun", name, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion, startedAt, isRequired, checkSuite: { workflowRun: { event: "pull_request", workflow: { name: workflow } } } });
 const pr = (nodes: any[], more = false) => ({
-  id: "PR_1", headRefOid: "abc", labels: { nodes: [{ name: "needs-human" }] }, files: { pageInfo: { hasNextPage: false }, nodes: [{ path: "src/a.ts" }] },
+  id: "PR_1", state: "OPEN", headRefOid: "abc", labels: { nodes: [{ name: "needs-human" }] }, files: { pageInfo: { hasNextPage: false }, nodes: [{ path: "src/a.ts" }] },
   commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: more }, nodes } } } }] },
 });
 

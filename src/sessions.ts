@@ -6,7 +6,7 @@ import type { Cards, Question, Where } from "./cards";
 import { BROWSER, browserSites, grantable, guard, sealed, ticketWrites } from "./guard";
 import type { Tg } from "./tg";
 
-export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[] };
+export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[]; doneAt?: number; looked?: number };
 type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; shown?: number; bg: number };
 
 export type SessionDeps = {
@@ -17,6 +17,7 @@ export type SessionDeps = {
   off?: () => boolean; // the one door every start goes through
   door?: (rec: Rec) => { thread?: number; link?: string; at?: (msg: number) => string }; // where his decisions wait: one topic for all agents
   limit?: (info: any) => void; // what Claude says about the plan's limit
+  autopilot?: () => boolean; // he is out: questions are not for him now
 };
 
 // Shells and browsers that run past the guard: a session uses Bash, where the guard, the hooks and the gh shim all stand.
@@ -69,6 +70,7 @@ export function sessions(d: SessionDeps) {
           const a = await wait(rec, l, (thread, w) => d.cards.approve(thread, `${rec.title}\n${o?.decisionReason ?? name}\n\n${String(input.command ?? JSON.stringify(input)).slice(0, 700)}`, w));
           return a.yes ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: refusal(a.said) };
         }
+        if (d.autopilot?.()) return { behavior: "deny", message: "Автопилот: Элимира сейчас нет. Реши сам, возьми свой совет и отметь это в отчёте. Что нельзя откатить, не делай и напиши в отчёте." };
         const answers = await wait(rec, l, (thread, w) => d.cards.ask(thread, input.questions as Question[], `${rec.title}\n`, false, w));
         return answers ? { behavior: "allow", updatedInput: { ...input, answers } } : { behavior: "deny", message: "Вопрос отменён: работа остановлена." };
       },

@@ -81,3 +81,18 @@ export function parseFixes(text: string): Fix[] {
       .map((f) => ({ agent: String(f.agent ?? "?").slice(0, 60), problem: String(f.problem).slice(0, 300), fix: String(f.fix).slice(0, 300), file: String(f.file ?? "").slice(0, 80) }));
   } catch { return []; }
 }
+
+export const judgePrompt = (title: string, last: string) => `Задача «${title}» молчит несколько часов. Ниже её последний отчёт. Закончена ли она?
+done true: работа сделана или отчёт сдан, и дальше по этой задаче делать нечего.
+done false: она ждёт его ответа или решения, или брошена на середине.
+Ответь только JSON: {"done":true,"why":"итог одной фразой, без кода, секретов и имён"}
+
+${last.slice(-3000)}`;
+
+/** A broken answer keeps the task: nothing closes on a guess. */
+export function parseVerdict(text: string) {
+  try {
+    const v = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] ?? "{}");
+    return { done: v.done === true, why: String(v.why ?? "").slice(0, 200) };
+  } catch { return { done: false, why: "" }; }
+}

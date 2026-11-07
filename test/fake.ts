@@ -7,7 +7,7 @@ import type { Hub } from "../src/github";
 import { telegram } from "../src/tg";
 
 export const OWNER = 7, GROUP = -100, STRANGER = 9;
-export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6, infra: 7, models: 8, tickets: 9, inbox: 10, agents: 11 };
+export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6, infra: 7, models: 8, tickets: 9, inbox: 10, agents: 11, cloud: 12 };
 
 export function fakeTelegram() {
   const calls: { method: string; p: any }[] = [];
@@ -49,7 +49,7 @@ export function shHub(sh: AppDeps["sh"], prs: () => any[]): Hub {
       await Promise.all(urls.map(async (url) => {
         const [a, b, f] = await Promise.all([sh(["gh", "pr", "checks", url, "--json", "name,bucket"]), sh(["gh", "pr", "checks", url, "--required", "--json", "name,bucket"]), sh(["gh", "pr", "view", url, "--json", "labels,files"])]);
         const all = json(a), info = json(f);
-        if (all) out.set(url, { id: url, head: prs().find((p) => p.url === url)?.head, checks: all, required: (json(b) ?? []).map((c: any) => c.name), labels: (info?.labels ?? []).map((l: any) => l.name), files: (info?.files ?? []).map((x: any) => x.path), moreChecks: false, moreFiles: false });
+        if (all) out.set(url, { id: url, state: prs().find((p) => p.url === url)?.prState ?? "OPEN", head: prs().find((p) => p.url === url)?.head, checks: all, required: (json(b) ?? []).map((c: any) => c.name), labels: (info?.labels ?? []).map((l: any) => l.name), files: (info?.files ?? []).map((x: any) => x.path), moreChecks: false, moreFiles: false });
       }));
       return out;
     },
@@ -112,7 +112,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
     jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {}, ...((o as any).files ? { files: (o as any).files } : {}), ...((o as any).inbox ? { inbox: (o as any).inbox } : {}), ...((o as any).jiraComments ? { jiraComments: (o as any).jiraComments } : {}),
     sh, hub: shHub(sh, () => o.prs ?? []),
     crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
-    away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...((o as any).reflect ? { reflect: (o as any).reflect } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}), ...(o.exit ? { exit: o.exit } : {}), ...(o.booted ? { booted: o.booted } : {}),
+    away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...((o as any).reflect ? { reflect: (o as any).reflect } : {}), ...((o as any).judge ? { judge: (o as any).judge } : {}), ...((o as any).cloud ? { cloud: (o as any).cloud } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}), ...(o.exit ? { exit: o.exit } : {}), ...(o.booted ? { booted: o.booted } : {}),
   });
   const settle = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(5); await app.idle(); };
   return { app, tg: tgFake, pc, q, state, cronCalls, shCalls, settle, dir, jobDir: join(dir, "Job"), stop() { tgFake.stop(); pc.stop(); } };

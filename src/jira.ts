@@ -91,11 +91,11 @@ function back(x: Ticket, list: Ticket[]) {
   return (g?.items.length ?? 0) > 1 ? `j:st:${s}:${statusOf(x)}` : all.length > 1 ? `j:sec:${s}` : "j:home";
 }
 
-export function jiraCard(x: Ticket, list: Ticket[], o: { locked?: string; taken?: boolean; today: string }): Screen {
+export function jiraCard(x: Ticket, list: Ticket[], o: { locked?: string; taken?: boolean; today: string; note?: string }): Screen {
   const sd = sectionOf(x.key) === "sd", url = browse(x.key);
   const late = !!x.due && x.due < o.today;
   const mark = o.locked || o.taken ? "🔒" : late ? "🔴" : dot(x);
-  const next = o.taken ? (sd ? "▶️ Взято. Отчёт придёт в тему Jira." : "▶️ Взято. Откроется своя тема.")
+  const next = o.note ? esc(o.note) : o.taken ? (sd ? "▶️ Взято. Отчёт придёт в тему Jira." : "▶️ Взято. Откроется своя тема.")
     : o.locked ? `🔒 Над ним работает «${esc(o.locked)}». Агент его не тронет.`
     : sd ? "▶️ Решить: возьмётся агент Jira." : "▶️ Взять: откроется своя тема.";
   return {

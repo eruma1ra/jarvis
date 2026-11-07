@@ -11,6 +11,8 @@ import { cronCallAllowed } from "./guard";
 import { serve } from "./http";
 import { parseGithub, parseMail, parseSlack, type Item } from "./inbox";
 import { TICKET_FIELDS, parseTickets } from "./jira";
+import { digest, newGraph, parseFixes, prompt as reflectPrompt, read as readTranscript, worthALook, type Fix } from "./reflect";
+import type { Rec } from "./sessions";
 import type { CronResult } from "./switch";
 import { telegram } from "./tg";
 
@@ -192,6 +194,33 @@ async function cronSession(cfg: Config, prompt: string, allowed: (input: any) =>
     return text;
 }
 
+/** One answer from a cheap model, no tools: it only reads what it is given. */
+async function think(cfg: Config, prompt: string) {
+  let text = "";
+  const ac = new AbortController(), limit = setTimeout(() => ac.abort(), 180_000);
+  for await (const m of query({ prompt, options: {
+    abortController: ac, model: "claude-sonnet-5-5", cwd: HOME, env: { ...env(cfg), JARVIS_SESSION: "1", REFLECT_RUN: "1" }, pathToClaudeCodeExecutable: claudeBinary(),
+    settingSources: [], strictMcpConfig: true, tools: [], permissionMode: "dontAsk",
+  } }) as AsyncIterable<any>) if (m.type === "result") text = m.subtype === "success" ? m.result : "";
+  clearTimeout(limit);
+  return text;
+}
+
+/** The look at the agents: transcripts into a graph here, one small call only when something tripped. */
+const reflect = (cfg: Config) => async (recs: Rec[], since: number): Promise<Fix[]> => {
+  const root = join(HOME, ".claude/projects"), dirs = readdirSync(root), g = newGraph();
+  for (const r of recs) {
+    const file = dirs.map((p) => join(root, p, `${r.sessionId}.jsonl`)).find((f) => existsSync(f));
+    if (file && statSync(file).mtimeMs >= since) readTranscript(g, r.title, readFileSync(file, "utf8").split("\n"), since);
+  }
+  log("reflect:", Object.keys(g.agents).length, "agents,", g.samples.length, "samples,", g.corrections.length, "corrections");
+  if (!worthALook(g)) return [];
+  const tripped = recs.filter((r) => g.samples.some((s) => s.startsWith(`${r.title} ·`)) || g.corrections.some((s) => s.startsWith(`${r.title}:`)));
+  const files = [...new Set(tripped.map((r) => r.brief ?? (r.kind === "coordinator" ? "coordinator.md" : "worker.md")))].slice(0, 3);
+  const briefs = files.map((f) => `--- brief/${f}\n${readFileSync(join(ROOT, "brief", f), "utf8")}`).join("\n");
+  return parseFixes(await think(cfg, reflectPrompt(digest(g), briefs)));
+};
+
 function token() {
   const f = join(DIR, "token");
   if (!existsSync(f)) throw new Error(`Нет токена: ${f}`);
@@ -225,7 +254,7 @@ async function setup() {
   }
   const chat = await tg.call("getChat", { chat_id: group });
   if (!chat.is_forum) throw new Error("В группе выключены темы. Включи их в настройках группы и повтори.");
-  const names: [string, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"], ...AGENTS.map((a): [string, string] => [a.id, a.title])];
+  const names: [string, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"], ["agents", "Агенты"], ...AGENTS.map((a): [string, string] => [a.id, a.title])];
   const topics = (cfg.topics ?? {}) as Topics;
   for (const [k, name] of names)
     if (!topics[k]) topics[k] = (await tg.call("createForumTopic", { chat_id: group, name })).message_thread_id;
@@ -281,7 +310,7 @@ async function run() {
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg),
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
@@ -295,6 +324,7 @@ async function run() {
   const ticketsTick = () => {
     app.papercutsOnce().catch((e) => log("papercuts", String(e)));
     app.sweepOnce().catch((e) => log("sweep", String(e)));
+    app.reflectOnce().catch((e) => log("reflect", String(e)));
     app.inboxOnce().catch((e) => log("inbox", String(e)));
     return app.ticketsOnce().catch((e) => log("tickets", String(e)));
   };

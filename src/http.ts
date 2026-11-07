@@ -26,8 +26,8 @@ export function serve(app: App, d: Pick<AppDeps, "cfg" | "tg" | "away" | "sh">, 
       }
       if (path === "/approve") { // a permission window in a Desktop chat: while he is away it is a card
         if (!d.away.get()) return new Response(null, { status: 204 });
-        const yes = await app.cards.approve(topics.questions, `${await from(b)}${b.tool_name}\n\n${JSON.stringify(b.tool_input ?? {}).slice(0, 1500)}`, { desktop: true });
-        return Response.json({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: yes ? "allow" : "deny", ...(yes ? {} : { message: "Элимир запретил из Telegram." }) } } });
+        const a = await app.cards.approve(topics.questions, `${await from(b)}${b.tool_name}\n\n${JSON.stringify(b.tool_input ?? {}).slice(0, 1500)}`, { desktop: true });
+        return Response.json({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: a.yes ? "allow" : "deny", ...(a.yes ? {} : { message: a.said ? `Элимир ответил из Telegram: ${a.said}` : "Элимир запретил из Telegram." }) } } });
       }
       if (path === "/post") {
         const thread = topics[b.topic as keyof Topics];

@@ -41,7 +41,7 @@ case "${words[*]}" in
     case "$all" in
       *enqueuePullRequest*|*enablePullRequestAutoMerge*|*mergePullRequest*|*markPullRequestReadyForReview*|*createPullRequest*|*mergeBranch*|*/merge\ *|*/merges\ *) stop "это делает только Элимир кнопкой в Telegram." ;;
     esac
-    if [ -z "${JARVIS_OK:-}" ] && { [[ "$all" =~ \ (-X|--method)[=\ ]?(POST|PUT|PATCH|DELETE)\  ]] || [[ "$all" == *mutation* ]] || { [[ "$all" != *" graphql "* ]] && [[ "$all" =~ \ (-f|--field|--raw-field|--input) ]]; }; }; then
+    if [ -z "${JARVIS_OK:-}" ] && { [[ "$all" =~ \ (-X|--method)[=\ ]?(POST|PUT|PATCH|DELETE)\  ]] || [[ "$all" == *mutation* ]] || { [[ "$all" != *" graphql "* ]] && ! [[ "$all" =~ \ (-X|--method)[=\ ]?GET\  ]] && [[ "$all" =~ \ (-f|--field|--raw-field|--input) ]]; }; }; then
       stop "gh api на запись: только через карточку."
     fi ;;
 esac

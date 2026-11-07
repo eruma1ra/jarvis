@@ -6,7 +6,7 @@ import { createApp, newState, type AppDeps } from "../src/app";
 import { telegram } from "../src/tg";
 
 export const OWNER = 7, GROUP = -100, STRANGER = 9;
-export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6, infra: 7, models: 8, tickets: 9, inbox: 10 };
+export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6, infra: 7, models: 8, tickets: 9, inbox: 10, agents: 11 };
 
 export function fakeTelegram() {
   const calls: { method: string; p: any }[] = [];
@@ -35,7 +35,7 @@ export function fakeTelegram() {
     tooMany: (n: number) => { fail429 = n; },
     press: (data: string, from = OWNER) => ({ update_id: id++, callback_query: { id: "cb", from: { id: from }, data, message: { message_id: 1, chat: { id: GROUP } } } }),
     sent: (thread?: number) => calls.filter((c) => c.method === "sendMessage" && c.p.message_thread_id === thread).map((c) => c.p.text as string),
-    buttons: () => calls.filter((c) => c.p.reply_markup).at(-1)?.p.reply_markup.inline_keyboard.flat() as any[],
+    buttons: () => calls.filter((c) => c.p.reply_markup && !String(c.p.text).startsWith("⏸")).at(-1)?.p.reply_markup.inline_keyboard.flat() as any[],
   };
 }
 
@@ -92,7 +92,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
     jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {}, ...((o as any).files ? { files: (o as any).files } : {}), ...((o as any).inbox ? { inbox: (o as any).inbox } : {}), ...((o as any).jiraComments ? { jiraComments: (o as any).jiraComments } : {}),
     sh: o.sh ?? (async (c) => { shCalls.push(c); return { code: 0, out: c.includes("agents") ? "[]" : "" }; }),
     crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
-    away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}), ...(o.exit ? { exit: o.exit } : {}), ...(o.booted ? { booted: o.booted } : {}),
+    away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...((o as any).reflect ? { reflect: (o as any).reflect } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}), ...(o.exit ? { exit: o.exit } : {}), ...(o.booted ? { booted: o.booted } : {}),
   });
   const settle = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(5); await app.idle(); };
   return { app, tg: tgFake, pc, q, state, cronCalls, shCalls, settle, dir, jobDir: join(dir, "Job"), stop() { tgFake.stop(); pc.stop(); } };

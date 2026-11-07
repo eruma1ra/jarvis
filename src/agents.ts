@@ -1,14 +1,18 @@
 // Agents he starts by hand. Each has its own topic and brief. None starts by itself: a new ticket or the twice-a-day sweep
 // only sends him a card with a start button, see ticketsOnce and sweepOnce.
-export type Agent = { id: string; title: string; icon: string; brief: string; go: string };
+export type Agent = { id: string; title: string; icon: string; brief: string; go: string; why: string };
 
 export const AGENTS: Agent[] = [
-  { id: "factory", title: "AI Factory", icon: "🏭", brief: "factory.md", go: "Разбери упавшие заказы за сутки. Найди причину, а не следствие. Ничего не меняй, пришли отчёт." },
-  { id: "infra", title: "Инфра", icon: "🧰", brief: "infra.md", go: "Разбери ~/.claude/papercuts.md." },
-  { id: "tickets", title: "Jira", icon: "🎫", brief: "jira.md", go: "Сделай обход всех моих тикетов по своей инструкции." },
-  { id: "inbox", title: "Входящие", icon: "📥", brief: "inbox.md", go: "Разбери всё, что ждёт. Что кто хочет и что советуешь." },
-  { id: "models", title: "Модели", icon: "🎚", brief: "models.md", go: "Покажи, на чём сейчас работают модели: кроны, чаты, пикер, агенты фабрики. Что сломано и что дорого. Ничего не меняй, пришли отчёт." },
+  { id: "factory", title: "AI Factory", icon: "🏭", brief: "factory.md", go: "Разбери упавшие заказы за сутки. Найди причину, а не следствие. Ничего не меняй, пришли отчёт.", why: "Разбирает упавшие заказы фабрики и ищет причину." },
+  { id: "infra", title: "Инфра", icon: "🧰", brief: "infra.md", go: "Разбери ~/.claude/papercuts.md.", why: "Чинит хуки, скиллы и настройки там, где агенты спотыкаются." },
+  { id: "tickets", title: "Jira", icon: "🎫", brief: "jira.md", go: "Сделай обход всех моих тикетов по своей инструкции.", why: "Обходит твои тикеты: что закрыть, что добить." },
+  { id: "inbox", title: "Входящие", icon: "📥", brief: "inbox.md", go: "Разбери всё, что ждёт. Что кто хочет и что советуешь.", why: "Разбирает, что люди хотят от тебя." },
+  { id: "models", title: "Модели", icon: "🎚", brief: "models.md", go: "Покажи, на чём сейчас работают модели: кроны, чаты, пикер, агенты фабрики. Что сломано и что дорого. Ничего не меняй, пришли отчёт.", why: "Смотрит модели Neuronet: кроны, пикер, цена." },
 ];
+
+/** What an agent can run on. The default is Opus: it does the work, the others are his choice per agent. */
+export const MODELS: [string, string][] = [["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"], ["claude-fable-5-1", "Fable 5.1"]];
+export const modelName = (id: string) => MODELS.find((m) => m[0] === id)?.[1] ?? id;
 
 const AGENT_KEYS = [["▶️ Запустить", "⏹ Остановить"]];
 /** The bottom keyboard of each topic and the one line that installs it. Each topic has only its own buttons; a topic for talking has none. */
@@ -20,6 +24,7 @@ export const TOPICS: Record<string, { keys: string[][] | null; role: string }> =
   inbox: { keys: null, role: "Входящие: что люди хотят от тебя в Slack, GitHub и Jira." },
   questions: { keys: null, role: "Вопросы: сюда агенты приходят за решением." },
   alerts: { keys: null, role: "Алерты: что надо разобрать." },
+  agents: { keys: null, role: "Агенты: кто что делает, зачем и на какой модели. Здесь же выбор модели." },
   factory: { keys: AGENT_KEYS, role: "AI Factory: разбор упавших заказов." },
   infra: { keys: AGENT_KEYS, role: "Инфра: хуки, скиллы, настройки." },
   models: { keys: AGENT_KEYS, role: "Модели: кроны, пикер, выбор моделей." },

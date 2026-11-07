@@ -68,7 +68,7 @@ export const canBypass = (pr: Pr, f?: Facts) => onlyXcr(pr) || (!!f?.ciFix && pr
 
 /** What is broken for a worker to fix. A worker starts only on his press. */
 export const stuck = (pr: Pr) => pr.paperclip || pr.isInMergeQueue || BUSY_STATES.has(pr.state) || pr.busy ? null
-  : pr.state === "ask" ? "ask" : pr.jobFailed && pr.state !== "error" && pr.state !== "clean" ? "fix" : pr.mergeable === "CONFLICTING" ? "conflict" : gate(pr) === "fail" ? "ci" : null;
+  : pr.state === "ask" ? "ask" : pr.jobFailed && pr.state !== "error" && pr.state !== "clean" ? "fix" : pr.mergeable === "CONFLICTING" ? "conflict" : gate(pr) === "fail" ? "ci" : pr.reviewDecision === "CHANGES_REQUESTED" ? "human" : null;
 
 /** What he can press on a PR. Every move is his: nothing lands or starts on its own. */
 export function moves(pr: Pr, waiting: boolean, ns: "u" | "pr"): Btn[] {
@@ -84,6 +84,9 @@ export function moves(pr: Pr, waiting: boolean, ns: "u" | "pr"): Btn[] {
   return out;
 }
 const bypassData = (pr: Pr, ns: string) => `${ns}:bypass:${ref(pr)}:${pr.head.slice(0, 7)}`; // the head he saw: a later push makes the button stale
+const warning = (f?: Facts) => (f?.sensitive ? "⚠️ Трогает чувствительное: посмотри глазами." : f?.needsHuman ? "⚠️ На PR метка needs-human." : "");
+/** He saw the warning on this card, so its 🚀 does not ask again. The button carries the head he saw. */
+const seenWarning = (btns: Btn[], pr: Pr, ns: string, warn: string) => btns.map((b) => (warn && b.data?.startsWith(`${ns}:land:`) ? { ...b, data: `${ns}:go:${ref(pr)}:${pr.head.slice(0, 7)}` } : b));
 
 /** What a clean, green PR can do next, in words. */
 export function nextStep(pr: Pr) {
@@ -101,15 +104,14 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
   if (pr.state === "findings" || pr.state === "none" || pr.state === "stale") return [{ do: "reviews" }];
   if (pr.state === "ask") return [{ do: "card", kind: "ask", text: `❓ ${link(pr)} Codex спрашивает:\n${esc(short(pr.ask || "нужно твоё решение", 700))}\n\n🛠 отдаст вопрос рабочему.`, buttons: [{ label: "🛠 Починить", data: `pr:fix:${ref(pr)}`, style: "danger" }] }];
   if (pr.mergeable === "CONFLICTING") return [];
-  const warn = facts?.sensitive ? "\n⚠️ Трогает чувствительное: посмотри глазами." : facts?.needsHuman ? "\n⚠️ На PR метка needs-human." : "";
+  const line = warning(facts), warn = line ? `\n${line}` : "";
   if (canBypass(pr, facts)) {
     const why = gate(pr) === "noise" ? "Блокирует только XCR." : "Это починка CI/CD, а красный обязательный тест.";
     return [{ do: "card", kind: "bypass", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${why} Можно байпас.${warn}`, buttons: [{ label: "⚡ Байпас", data: bypassData(pr, "pr"), style: "danger" }] }];
   }
   if (!isReady(pr) || !facts) return []; // waiting for CI, or no facts: no card
   const step = facts.github && !landing(pr) && pr.repo === AUTOMATIONS ? "Сам не вольётся: .github идёт только руками. Вливай на GitHub." : nextStep(pr);
-  // He saw the warning here, so this button does not ask again. It carries the head he saw.
-  const buttons = moves(pr, false, "pr").map((b) => (warn && b.data?.startsWith("pr:land:") ? { ...b, data: `pr:go:${ref(pr)}:${pr.head.slice(0, 7)}` } : b));
+  const buttons = seenWarning(moves(pr, false, "pr"), pr, "pr", warn);
   return [{ do: "card", kind: "ready", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${step}${warn}`, buttons }];
 }
 
@@ -154,7 +156,7 @@ function hint(pr: Pr, waiting: boolean) {
   if (pr.paperclip && !isReady(pr)) return "Этим PR занимается Paperclip.";
   if (pr.state === "error") return "Ревью упало. Жми 🔁 Ревью.";
   if (pr.state === "ask") return pr.ask ? `Codex спрашивает: ${pr.ask}` : "Codex ждёт твоего решения.";
-  if (broken) return `${broken === "conflict" ? "Конфликт с базой" : broken === "ci" ? "Тесты красные" : "Codex не закрыл замечания"}. Жми 🛠 Починить.`;
+  if (broken) return `${broken === "conflict" ? "Конфликт с базой" : broken === "ci" ? "Тесты красные" : broken === "human" ? "Человек просит правки" : "Codex не закрыл замечания"}. Жми 🛠 Починить.`;
   if (pr.reviewDecision === "CHANGES_REQUESTED") return "Человек просит правки.";
   if (onlyXcr(pr)) return "Блокирует только XCR. Жми ⚡ Байпас.";
   if (waiting) return "Вольётся сам, когда будет готов.";
@@ -166,7 +168,8 @@ function hint(pr: Pr, waiting: boolean) {
 }
 
 /** One PR opened from the list: what it is, where it stands, one button per move. */
-export function prCard(pr: Pr, waiting: boolean, when: string): { text: string; rows: Btn[][] } {
+export function prCard(pr: Pr, waiting: boolean, when: string, o: { note?: string; facts?: Facts; topic?: string } = {}): { text: string; rows: Btn[][] } {
+  const warn = warning(o.facts);
   const text = [
     `${BADGE[bucket(pr)]} <b>${link(pr)}</b>`, esc(short(pr.title, 200)), "",
     `${pr.isDraft ? "📂 Драфт" : "📬 Не драфт"} → ${esc(pr.baseRefName)}`,
@@ -174,10 +177,11 @@ export function prCard(pr: Pr, waiting: boolean, when: string): { text: string; 
     ...(pr.rounds > MANY_ROUNDS ? ["🔂 Много раундов: проверь подход или размер."] : []),
     `Тесты: ${ciIcon(pr)}`,
     ...(pr.red?.length ? [`Красные: ${esc(pr.red.slice(0, 3).join(", "))}`] : []), "",
-    `<b>${esc(hint(pr, waiting))}</b>`, "", `<i>Обновлено ${when}</i>`,
+    `<b>${esc(hint(pr, waiting))}</b>`, ...(warn ? [warn] : []), ...(o.note ? ["", `→ <b>${esc(o.note)}</b>`] : []), "", `<i>Обновлено ${when}</i>`,
   ].join("\n");
   return { text, rows: [
-    ...moves(pr, waiting, "u").map((b) => [b]),
+    ...seenWarning(moves(pr, waiting, "u"), pr, "u", warn).map((b) => [b]),
+    ...(o.topic ? [[{ label: "💬 Рабочий", url: o.topic }]] : []),
     [{ label: "🔁 Ревью", data: `u:review:${ref(pr)}` }, { label: "🌐 GitHub", url: pr.url }],
     [{ label: "⬅️ Все PR", data: "u:refresh" }, { label: "🔄 Обновить", data: `u:open:${ref(pr)}` }],
   ] };
@@ -188,6 +192,7 @@ export type TickDeps = {
   paperclip: string;
   sh: (cmd: string[]) => Promise<{ code: number; out: string }>;
   seen: Record<string, string[]>;            // url -> `${kind}@${head}` already done, one per PR head
+  asked?: Record<string, string>;            // url -> the Codex question he already got: the same words on a new head are no news
   card: (text: string, url: string, buttons?: Btn[], kind?: string) => Promise<unknown>;
   run?: (run: Run) => Promise<unknown>;      // the review conveyor's own state: it can stop by itself
   waiting?: string[];                        // PRs he pressed 🚀 on: they land by themselves, no clean card
@@ -205,15 +210,19 @@ const gates = new Map<string, { head: string; ci: string | null; gate: Gate; red
 const parseJson = (r: { out: string }) => { try { return JSON.parse(r.out); } catch { return null; } };
 const parse = (r: { out: string }): Check[] | null => parseJson(r);
 
-/** Open PRs with their real gate. Settled answers are kept per head; a pending one is read again. fresh: before anything lands, read all. */
-export async function openPrs(paperclip: string, sh: TickDeps["sh"], fresh = false) {
+/** cached: a screen, no GitHub at all. fresh: only these PRs, read anew, before anything lands. Neither: the tick. */
+export type Read = { cached?: boolean; fresh?: string[] };
+/** Open PRs with their real gate. Settled answers are kept per head; a pending one is read again. */
+export async function openPrs(paperclip: string, sh: TickDeps["sh"], read: Read = {}) {
   const res = await fetch(`${paperclip}/reviews/state.json`);
   if (!res.ok) throw new Error(`reviews/state.json: ${res.status}`);
   const j = (await res.json()) as { prs: Pr[]; error?: string | null; conveyorOn?: boolean; run?: Run };
   await Promise.all(j.prs.map(async (pr) => {
     pr.paperclip = !!j.conveyorOn && pr.repo === ATF && /\bAIF-\d+/.test(pr.title);
-    const old = gates.get(pr.url);
-    if (!fresh && old && old.head === pr.head && old.ci === pr.ci && old.gate !== "pending") return void Object.assign(pr, { gate: old.gate, red: old.red });
+    const old = gates.get(pr.url), fresh = !!read.fresh?.includes(pr.url), quick = read.cached || (read.fresh && !fresh);
+    const same = old && old.head === pr.head && old.ci === pr.ci;
+    if (!fresh && same && (quick || old.gate !== "pending")) return void Object.assign(pr, { gate: old.gate, red: old.red });
+    if (quick) return; // nothing known for this head: the overall rollup speaks
     const [a, b] = await Promise.all([sh(["gh", "pr", "checks", pr.url, "--json", "name,bucket"]), sh(["gh", "pr", "checks", pr.url, "--required", "--json", "name,bucket"])]);
     const all = parse(a), required = parse(b), none = /no required checks/i.test(b.out);
     if (fresh && !all) return void (pr.gate = "pending"); // about to land on it: unknown is not green
@@ -224,16 +233,21 @@ export async function openPrs(paperclip: string, sh: TickDeps["sh"], fresh = fal
   return j;
 }
 
+const knownFacts = new Map<string, { head: string; f: Facts }>();
+/** What was read last for this head: a card shows it at once, without GitHub. */
+export const seenFacts = (pr: Pr) => { const k = knownFacts.get(pr.url); return k?.head === pr.head ? k.f : undefined; };
 export async function facts(pr: Pr, sh: TickDeps["sh"]): Promise<Facts | undefined> {
   const r = await sh(["gh", "pr", "view", pr.url, "--json", "labels,files"]);
   const j = r.code === 0 ? parseJson(r) : null;
   if (!j?.files) return undefined; // fail closed: no facts, no card
-  return {
+  const f = {
     sensitive: j.files.some((f: { path: string }) => SENSITIVE.test(f.path)),
     needsHuman: j.labels.some((l: { name: string }) => l.name === "needs-human"),
     ciFix: j.files.length > 0 && j.files.every((f: { path: string }) => CI_PATH.test(f.path)),
     github: j.files.some((f: { path: string }) => f.path.startsWith(".github/")),
   };
+  knownFacts.set(pr.url, { head: pr.head, f });
+  return f;
 }
 
 export async function enqueue(pr: Pr, id: string, sh: TickDeps["sh"]) {
@@ -254,12 +268,15 @@ export async function tick(d: TickDeps) {
     for (const a of decide(pr, f)) {
       const key = `${a.do === "card" ? a.kind : a.do}@${pr.head}`;
       if (d.stopped?.() || d.seen[pr.url]?.includes(key) || (a.do === "card" && a.kind !== "bypass" && d.waiting?.includes(pr.url))) continue;
-      if (a.do === "card") await d.card(a.text, pr.url, a.buttons, a.kind);
+      const repeat = a.do === "card" && a.kind === "ask" && !!d.asked && d.asked[pr.url] === pr.ask;
+      if (repeat) { /* the card he has still stands */ }
+      else if (a.do === "card") await d.card(a.text, pr.url, a.buttons, a.kind);
       else if (!(await reviewsOne(d.paperclip, pr.url)).ok) continue;
+      if (a.do === "card" && a.kind === "ask" && d.asked) d.asked[pr.url] = pr.ask ?? "";
       (d.seen[pr.url] ??= []).push(key); // after the send: a failed one is tried again next tick
     }
   }
   const open = new Set(prs.map((p) => p.url));
-  for (const url of Object.keys(d.seen)) if (!open.has(url)) delete d.seen[url];
+  for (const url of Object.keys(d.seen)) if (!open.has(url)) { delete d.seen[url]; if (d.asked) delete d.asked[url]; }
   await d.board?.(prs, !!error);
 }

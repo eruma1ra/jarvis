@@ -2,12 +2,12 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Cards, Question } from "./cards";
-import { BROWSER, browserSites, grantable, guard, ticketWrites } from "./guard";
+import type { Cards, Question, Where } from "./cards";
+import { BROWSER, browserSites, grantable, guard, sealed, ticketWrites } from "./guard";
 import type { Tg } from "./tg";
 
-export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[] };
-type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; tool?: string; since: number; idle?: Timer; typing?: Timer; bg: number };
+export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[] };
+type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; shown?: number; bg: number };
 
 export type SessionDeps = {
   tg: Tg; cards: Cards; chat: () => number; query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | AsyncIterable<SDKMessage>;
@@ -15,7 +15,7 @@ export type SessionDeps = {
   claudePath?: string; model: string; briefDir: string; idleMs: number; tools: (rec: Rec) => Options["mcpServers"]; log: (...a: unknown[]) => void;
   lockedBy?: (rec: Rec, keys: string[]) => Promise<string | undefined>; // a live session already on one of these tickets
   off?: () => boolean; // the one door every start goes through
-  door?: (rec: Rec) => { thread?: number; link?: string }; // where his decisions wait: one topic for all agents
+  door?: (rec: Rec) => { thread?: number; link?: string; at?: (msg: number) => string }; // where his decisions wait: one topic for all agents
   limit?: (info: any) => void; // what Claude says about the plan's limit
 };
 
@@ -24,19 +24,27 @@ const NO_TOOLS = ["mcp__plugin_desktop-commander_desktop-commander", "mcp__claud
   "mcp__scheduled-tasks", "mcp__ccd_session", "mcp__ccd_session_mgmt", "mcp__claude_ai_TinyFish", "mcp__claude_ai_Claude_Docs",
   "CronCreate", "CronDelete", "ScheduleWakeup", "RemoteTrigger", "Workflow", "Monitor", "SendMessage", "ListAgents"]; // and what starts work later or elsewhere
 const MONTH = 30 * 24 * 3600; // ponytail: hook timeout must be a number; a month stands for "until pressed"
+const SHOW_AFTER = 30_000, SHOW_EVERY = 20_000; // a long turn gets one quiet line with what it does now
+const doing = (t: any) => String(t.input?.description ?? "").slice(0, 80) || String(t.name).split("__").pop()!;
 const user = (text: string): SDKUserMessage => ({ type: "user", parent_tool_use_id: null, message: { role: "user", content: text } });
-/** A script run from a file hides its calls from the guard, so its text is read too. */
+const RUNNER = String.raw`(?:node|nodejs|bun|tsx|python3?|bash|sh|zsh|source)`;
+/** A script run from a file hides its calls from the guard, so its text is read too. A file only named or looked at is not run: a note about `gh pr merge` stops nobody. */
 function withScripts(input: any, cwd: string | undefined, own: string) {
   const command = input?.command;
   if (typeof command !== "string") return input;
-  const paths = [...command.matchAll(/(?:nodejs\s*<\s*|\b(?:node|bun|tsx|python3?|bash|sh|zsh)\s+|(?:^|[\s;&|])(?=~?\.{0,2}\/))"?([^"\s;&|]+)/g)].map((m) => m[1]!);
-  paths.push(...(command.match(/[^\s"'<>|;&()]+\.(?:mjs|cjs|js|ts|sh|py)\b/g) ?? [])); // `cat x.mjs | ego-browser nodejs` names it nowhere else
+  const paths = [
+    ...command.matchAll(new RegExp(String.raw`\b${RUNNER}\s+(?:<\s*)?"?([^"\s;&|<>-][^"\s;&|<>]*)`, "g")), // bash x.sh, nodejs < x.mjs
+    ...command.matchAll(/(?:^|[;&|\n(]\s*|\b(?:then|do)\s+)"?(~?\.{0,2}\/[^"\s;&|<>]+)/g), // the command itself is the file
+    ...command.matchAll(new RegExp(String.raw`\bcat\s+"?([^"\s;&|<>]+)"?\s*\|\s*(?:\S*ego-browser\s+nodejs|${RUNNER})\b`, "g")), // cat x.mjs | ego-browser nodejs
+  ].map((m) => m[1]!);
   const texts = [...new Set(paths)].map((p) => resolve(cwd ?? ".", p.replace(/^~/, process.env.HOME ?? "~")))
     .filter((f) => !f.startsWith(`${own}/`) && existsSync(f) && statSync(f).isFile() && statSync(f).size < 200_000).map((f) => readFileSync(f, "utf8"));
   return texts.length ? { ...input, command: [command, ...texts].join("\n") } : input;
 }
 
 const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
+const pass = (updatedInput: any) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, updatedInput } });
+const refusal = (said?: string) => (said ? `Элимир ответил вместо кнопки: ${said}` : "Элимир запретил это действие.");
 
 export function sessions(d: SessionDeps) {
   const live = new Map<string, Live>();
@@ -45,7 +53,7 @@ export function sessions(d: SessionDeps) {
 
   function options(rec: Rec, l: Live): Options {
     return {
-      cwd: rec.cwd, env: { ...d.env(), JARVIS_SESSION: "1", PATH: `${join(d.briefDir, "../bin")}:${d.env().PATH ?? process.env.PATH}` }, model: d.model, abortController: l.ac,
+      cwd: rec.cwd, env: { ...d.env(), JARVIS_SESSION: "1", PATH: `${join(d.briefDir, "../bin")}:${d.env().PATH ?? process.env.PATH}` }, model: rec.model ?? d.model, abortController: l.ac,
       disallowedTools: NO_TOOLS,
       ...(d.claudePath ? { pathToClaudeCodeExecutable: d.claudePath } : {}),
       settingSources: ["user", "project", "local"],
@@ -57,12 +65,11 @@ export function sessions(d: SessionDeps) {
       // Under bypassPermissions this fires only for AskUserQuestion and for a hook that answered "ask" (spike, 2026-11-06).
       // A hook's "ask" means his click, so it becomes a card: letting it through would switch the hook off here.
       canUseTool: async (name, input, o) => {
-        const door = d.door?.(rec) ?? { thread: rec.thread };
         if (name !== "AskUserQuestion") {
-          const ok = await d.cards.approve(door.thread, `${rec.title}\n${o?.decisionReason ?? name}\n\n${String(input.command ?? JSON.stringify(input)).slice(0, 700)}`, { home: rec.thread, ...(door.link ? { link: door.link } : {}) });
-          return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "Элимир запретил это действие." };
+          const a = await wait(rec, l, (thread, w) => d.cards.approve(thread, `${rec.title}\n${o?.decisionReason ?? name}\n\n${String(input.command ?? JSON.stringify(input)).slice(0, 700)}`, w));
+          return a.yes ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: refusal(a.said) };
         }
-        const answers = await d.cards.ask(door.thread, input.questions as Question[], `${rec.title}\n`, false, { home: rec.thread, ...(door.link ? { link: door.link } : {}) });
+        const answers = await wait(rec, l, (thread, w) => d.cards.ask(thread, input.questions as Question[], `${rec.title}\n`, false, w));
         return answers ? { behavior: "allow", updatedInput: { ...input, answers } } : { behavior: "deny", message: "Вопрос отменён: работа остановлена." };
       },
       hooks: { PreToolUse: [{ timeout: MONTH, onFailure: "block", hooks: [async (h) => {
@@ -74,20 +81,18 @@ export function sessions(d: SessionDeps) {
         const holder = async () => (keys.length ? d.lockedBy?.(rec, keys) : undefined);
         const who = await holder();
         if (who) return deny(`Над ${keys.join(", ")} уже работает «${who}». Не трогай этот тикет, отметь в отчёте.`);
-        if (v.action === "allow") return {};
+        if (v.action === "allow") { const job = sealed(tool_name, tool_input); return job ? pass(job) : {}; }
         const sites = v.what === BROWSER ? browserSites(String(seen?.command ?? "")) : [];
         const once = grantable(sites); // one yes per internal site, until the session ends
         if (once && sites.every((s) => rec.sites?.includes(s))) return {};
-        const door = d.door?.(rec) ?? { thread: rec.thread };
         const note = once ? "\n\n✅ разрешит этот сайт до конца задачи." : "";
-        if (!(await d.cards.approve(door.thread, `${rec.title}\n${v.what}\nКуда: ${v.to}\n\n${v.text}${note}`, { home: rec.thread, ...(door.link ? { link: door.link } : {}) }))) return deny("Элимир запретил это действие.");
+        const a = await wait(rec, l, (thread, w) => d.cards.approve(thread, `${rec.title}\n${v.what}\nКуда: ${v.to}\n\n${v.text}${note}`, w));
+        if (!a.yes) return deny(refusal(a.said));
         if (once) { rec.sites = [...new Set([...(rec.sites ?? []), ...sites])]; d.save(); }
         const late = await holder(); // a card can wait for hours
         if (late) return deny(`Пока карточка ждала, над ${keys.join(", ")} начал работать «${late}». Не трогай этот тикет.`);
         // The gh in the session's PATH lets a pressed command through only with this mark; the guard refuses it from a session.
-        return typeof tool_input?.command === "string"
-          ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, updatedInput: { ...tool_input, command: `export JARVIS_OK=1; ${tool_input.command}` } } }
-          : {};
+        return typeof tool_input?.command === "string" ? pass({ ...tool_input, command: `export JARVIS_OK=1; ${tool_input.command}` }) : {};
       }] }] },
     };
   }
@@ -100,6 +105,40 @@ export function sessions(d: SessionDeps) {
     l.typing = setInterval(beat, 4500);
   }
 
+  /** A session that waits for his press does not type. Its own topic says where the card is and takes his answer as text; the note goes when he answers. */
+  async function wait<T>(rec: Rec, l: Live, ask: (thread: number | undefined, w: Where) => Promise<T>) {
+    const door = d.door?.(rec) ?? { thread: rec.thread };
+    typing(rec, l, false);
+    l.waiting = true;
+    let note: Promise<number | undefined> | undefined;
+    const sent = (msg: number) => {
+      if (door.thread === rec.thread) return;
+      note = d.tg.send(rec.thread, "⏸ Жду твоё решение. Нажми кнопку или ответь здесь текстом.", door.at ? [[{ label: "❓ К карточке", url: door.at(msg) }]] : undefined, { quiet: true }).then((m) => m.message_id, () => undefined);
+    };
+    try { return await ask(door.thread, { home: rec.thread, ...(door.link ? { link: door.link } : {}), sent }); }
+    finally {
+      l.waiting = false;
+      void note?.then((id) => id && d.tg.call("deleteMessage", { chat_id: d.chat(), message_id: id }).catch(() => {}));
+      if (rec.busy && !l.aborted && !l.ended) typing(rec, l, true);
+    }
+  }
+
+  /** One quiet line, rewritten in place: on a long turn he sees what it does now. It goes when the turn ends. */
+  async function showLine(rec: Rec, l: Live) {
+    const now = Date.now();
+    if (now - l.since < SHOW_AFTER || now - (l.shown ?? 0) < SHOW_EVERY) return;
+    l.shown = now;
+    const text = `⏳ ${l.doing ?? "работаю"} · ${Math.max(1, Math.round((now - l.since) / 60000))} мин`;
+    const id = await l.line;
+    if (id) return void d.tg.call("editMessageText", { chat_id: d.chat(), message_id: id, text }).catch(() => {});
+    l.line = d.tg.send(rec.thread, text, undefined, { quiet: true }).then((m) => m.message_id, () => undefined);
+  }
+  function dropLine(l: Live) {
+    const line = l.line;
+    delete l.line; delete l.shown;
+    void line?.then((id) => id && d.tg.call("deleteMessage", { chat_id: d.chat(), message_id: id }).catch(() => {}));
+  }
+
   function leave(l: Live) { l.ended = true; l.wake?.(); }
 
   async function handle(rec: Rec, l: Live, m: any) {
@@ -108,13 +147,14 @@ export function sessions(d: SessionDeps) {
     if (m.type === "rate_limit_event") return d.limit?.(m.rate_limit_info);
     if (m.type === "assistant") {
       const t = m.message.content.findLast?.((b: any) => b.type === "tool_use");
-      if (t) l.tool = t.name;
+      if (t) { l.doing = doing(t); void showLine(rec, l); }
       if (!l.aborted && !rec.busy) { rec.busy = true; d.save(); } // a background task woke the session: the panel must not say idle
       return;
     }
     if (m.type !== "result" || l.aborted) return;
     const more = l.queue.length > 0;
-    rec.busy = more; d.save();
+    rec.busy = more; rec.at = Date.now(); d.save();
+    dropLine(l);
     if (!more) typing(rec, l, false);
     const text = m.subtype === "success" ? m.result : `Ошибка сессии: ${(m.errors ?? [m.subtype]).join("; ")}`;
     if (text?.trim()) await say(rec, text);
@@ -124,7 +164,7 @@ export function sessions(d: SessionDeps) {
   }
 
   function start(rec: Rec) {
-    const l: Live = { queue: [], ended: false, aborted: false, ac: new AbortController(), since: Date.now(), bg: 0 };
+    const l: Live = { queue: (rec.queue ??= []), ended: false, aborted: false, ac: new AbortController(), since: Date.now(), bg: 0 }; // in the state: what he wrote survives a restart
     live.set(rec.key, l);
     async function* input() {
       while (!l.ended) {
@@ -136,12 +176,14 @@ export function sessions(d: SessionDeps) {
     void (async () => {
       let failed = false;
       try {
-        for await (const m of d.query({ prompt: input(), options: options(rec, l) }) as AsyncIterable<SDKMessage>) await handle(rec, l, m);
+        l.q = d.query({ prompt: input(), options: options(rec, l) });
+        for await (const m of l.q as AsyncIterable<SDKMessage>) await handle(rec, l, m);
       } catch (e) {
         // No resend after a crash: retrying a broken session would loop forever and flood the topic.
         if (!l.aborted) { failed = true; d.log("session", rec.title, String(e)); await say(rec, `Сессия упала: ${String(e).slice(0, 300)}\nНапиши ещё раз, когда починим.`); rec.busy = false; d.save(); }
       } finally {
         typing(rec, l, false);
+        dropLine(l);
         clearTimeout(l.idle);
         if (live.get(rec.key) === l) live.delete(rec.key);
         delete rec.sites; // the yes for a site ends with the session
@@ -158,13 +200,15 @@ export function sessions(d: SessionDeps) {
     clearTimeout(l.idle);
     l.since = Date.now();
     l.queue.push(text);
+    d.save();
     l.wake?.();
     typing(rec, l, true);
   }
 
   function abort(key: string, l: Live) {
-    l.aborted = true; l.ended = true; l.queue = [];
+    l.aborted = true; l.ended = true; l.queue.length = 0;
     typing(d.recs()[key]!, l, false);
+    dropLine(l);
     clearTimeout(l.idle);
     l.ac.abort();
     l.wake?.();
@@ -197,10 +241,17 @@ export function sessions(d: SessionDeps) {
   const status = (rec: Rec) => {
     const l = live.get(rec.key);
     if (!rec.busy) return l ? (l.bg ? "ждёт фоновую задачу" : "ждёт") : "спит";
+    if (l?.waiting) return "ждёт твоё решение";
     const min = l ? Math.round((Date.now() - l.since) / 60000) : 0;
-    return `работает ${min} мин${l?.tool ? `, ${l.tool}` : ""}`;
+    return `работает ${min} мин${l?.doing ? `: ${l.doing}` : ""}`;
   };
 
-  return { send, stop, abortAll, finish, status, running: () => live.size };
+  /** The next turn runs on this model; a live session changes at once. */
+  function setModel(rec: Rec, model: string) {
+    rec.model = model; d.save();
+    void (live.get(rec.key)?.q as Query | undefined)?.setModel?.(model)?.catch((e: unknown) => d.log("model", rec.title, String(e)));
+  }
+
+  return { send, stop, abortAll, finish, status, setModel, model: (rec?: Rec) => rec?.model ?? d.model, running: () => live.size };
 }
 export type Sessions = ReturnType<typeof sessions>;

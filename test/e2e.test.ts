@@ -66,7 +66,7 @@ test("AskUserQuestion: the card waits in Вопросы with the session's name 
   const b = h.tg.buttons();
   expect(b.map((x) => x.text)).toEqual(["A", "B", "💬 Тема"]);
   expect(h.tg.sent(topics.questions).at(-1)).toContain("Работа");
-  expect(h.tg.sent(topics.work).length).toBe(0);
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Жду твоё решение");
   expect(new TextEncoder().encode(b[0].callback_data).length).toBeLessThan(64);
   await h.app.onUpdate(h.tg.press(b[1].callback_data));
   await h.settle();
@@ -233,12 +233,12 @@ test("list buttons: restart from the list, 🚀 on an unready PR waits instead o
   await h.app.onUpdate(h.tg.press("u:refresh"));
   await h.settle();
   expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/1"]}`]);
-  expect(h.shCalls.filter((c) => !c.includes("checks"))).toEqual([]);
-  const toasts = h.tg.calls.filter((c) => c.method === "answerCallbackQuery").map((c) => c.p.text);
-  expect(toasts[0]).toContain("Ревью запущено");
-  expect(toasts[1]).toContain("Вольётся, когда будет готов");
+  expect(h.shCalls.filter((c) => !c.includes("checks") && !c.includes("labels,files"))).toEqual([]);
+  const cards = h.tg.calls.filter((c) => c.method === "editMessageText").map((c) => c.p.text as string).join("\n");
+  expect(cards).toContain("→ <b>🔁 Ревью запущено");
+  expect(cards).toContain("→ <b>🚀 Вольётся, когда будет готов");
   expect(Object.keys(h.state.whenReady)).toEqual([pr.url]);
-  expect(h.tg.calls.filter((c) => c.method === "editMessageText").length).toBe(3);
+  expect(h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p.text).toContain("Мои PR");
 });
 
 test("a ready PR goes to the queue only on the press, and merges with the head pinned", async () => {
@@ -249,9 +249,9 @@ test("a ready PR goes to the queue only on the press, and merges with the head p
   await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet-automations#2"));
   await h.settle();
   expect(h.tg.sent(topics.pr)).toEqual([]);
-  const toasts = h.tg.calls.filter((c) => c.method === "answerCallbackQuery").map((c) => c.p.text);
-  expect(toasts[0]).toContain("В очереди");
-  expect(toasts[1]).toContain("Влит");
+  const stamps = h.tg.calls.filter((c) => c.method === "editMessageReplyMarkup").map((c) => c.p.reply_markup.inline_keyboard[0][0].text);
+  expect(stamps[0]).toContain("В очереди");
+  expect(stamps[1]).toContain("Влит");
 });
 
 test("list to card and back: a press opens the PR, an action stays on it, the tick leaves the pinned card alone", async () => {
@@ -278,7 +278,7 @@ test("list to card and back: a press opens the PR, an action stays on it, the ti
   q.repo = "x/gone";
   q.url = "https://github.com/x/gone/pull/1";
   await h.app.onUpdate(h.tg.press("u:open:xsolla/neuronet#1"));
-  expect(h.tg.calls.filter((c) => c.method === "answerCallbackQuery").at(-1).p.text).toContain("закрыт");
+  expect(edits().at(-1)).toContain("Мои PR"); // closed: back to the list
 });
 
 test("🚀 lands by itself once ready, says so once, and never while off", async () => {
@@ -352,7 +352,7 @@ test("agents: ⏹ stops a running agent, its panel row goes back to ▶️, its 
   await h.settle();
   expect(rec.busy).toBe(false);
   const panel = h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p;
-  expect(JSON.stringify(panel.reply_markup)).toContain("▶️ Модели");
+  expect(JSON.stringify(panel.reply_markup)).toContain("▶️ Запустить");
   hang = false;
   await h.app.onUpdate(h.tg.text("дальше", topic(topics.models)));
   await h.settle();
@@ -630,6 +630,8 @@ test("every session runs at high effort", async () => {
 
 const clean: any = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "clean", mergeable: "MERGEABLE", ci: "FAILURE", rounds: 1, baseRefName: "staging", isDraft: false, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null };
 const toastOf = () => h.tg.calls.filter((c) => c.method === "answerCallbackQuery").at(-1).p.text as string;
+/** What the press left on screen: the toast is gone in a second, the result stays on the card. */
+const shownOf = () => JSON.stringify(h.tg.calls.filter((c) => /^editMessage|^sendMessage/.test(c.method)).at(-1)?.p ?? "");
 
 test("⚡ checks again at the press: a new push or a red test stops it, the merge pins the head", async () => {
   const q = { ...clean, head: "abcdef1234" };
@@ -641,16 +643,16 @@ test("⚡ checks again at the press: a new push or a red test stops it, the merg
     return { code: c.includes("checks") ? 1 : 0, out: c.includes("checks") ? JSON.stringify(checks) : `{"labels":[],"files":[{"path":"src/a.ts"}]}` };
   } });
   await h.app.onUpdate(h.tg.press("pr:bypass:xsolla/neuronet#1:0000000"));
-  expect(toastOf()).toContain("изменился");
+  expect(shownOf()).toContain("изменился");
   await h.app.onUpdate(h.tg.press("pr:bypass:xsolla/neuronet#1"));
-  expect(toastOf()).toContain("изменился");
+  expect(shownOf()).toContain("изменился");
   checks = [xcr, { name: "lint", bucket: "fail" }];
   await h.app.onUpdate(h.tg.press("pr:bypass:xsolla/neuronet#1:abcdef1"));
-  expect(toastOf()).toContain("нельзя");
+  expect(shownOf()).toContain("нельзя");
   expect(merges.length).toBe(0);
   checks = [xcr];
   await h.app.onUpdate(h.tg.press("pr:bypass:xsolla/neuronet#1:abcdef1"));
-  expect(toastOf()).toContain("Влит");
+  expect(shownOf()).toContain("Влит");
   expect(merges[0]!.join(" ")).toContain("--match-head-commit abcdef1234");
 });
 
@@ -689,13 +691,13 @@ test("a slow press never holds /off back", async () => {
   await h.settle();
 });
 
-test("Paperclip down: a press answers with a toast instead of dying", async () => {
+test("Paperclip down: a press answers with a line instead of dying", async () => {
   h = harness();
   h.pc.stop();
   await h.app.onUpdate(h.tg.press("u:open:xsolla/neuronet#1"));
-  expect(toastOf()).toContain("Paperclip");
+  expect(shownOf()).toContain("Paperclip");
   await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet#1"));
-  expect(toastOf()).toContain("Paperclip");
+  expect(shownOf()).toContain("Paperclip");
 });
 
 test("the ticket lock: a chat holds what it wrote itself, the press and the hook both stop, its own session never counts", async () => {
@@ -712,7 +714,7 @@ test("the ticket lock: a chat holds what it wrote itself, the press and the hook
   expect(await h.app.sameWork("почини XEN-7", "chat")).toBeUndefined();
   await h.app.onUpdate(h.tg.press("t:solve:XEN-7"));
   await h.settle();
-  expect(toastOf()).toContain("Тикеты для закрытия");
+  expect(shownOf()).toContain("Тикеты для закрытия");
   expect(h.q.started.length).toBe(0);
   await h.app.onUpdate(h.tg.text("проверь", topic(topics.tickets)));
   await h.settle();
@@ -794,7 +796,7 @@ test("Jira topic: two big buttons, then statuses, tickets and a card in one mess
   await h.settle();
   expect(h.tg.sent(topics.work).at(-1)).toContain("Возьми в работу тикет IEO-2");
   await h.app.onUpdate(h.tg.press("j:go:IEO-3"));
-  expect(toastOf()).toContain("Над IEO-3 уже работает");
+  expect(edits().at(-1).p.text).toContain("Над IEO-3 уже работает");
 });
 
 test("a section with one status skips the statuses and carries the sweep; an empty one only says so", async () => {
@@ -805,6 +807,7 @@ test("a section with one status skips the statuses and carries the sweep; an emp
   const edit = () => h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p;
   expect(edit().reply_markup.inline_keyboard.flat().map((b: any) => b.text)).toEqual(["🟡 IEO-2 a", "🟡 IEO-3 b", "▶️ Обойти", "⬅️ Назад"]);
   await h.app.onUpdate(h.tg.press("j:sec:sd"));
+  await h.settle();
   expect(toastOf()).toContain("Тикетов нет");
 });
 
@@ -812,7 +815,7 @@ test("the lock fails closed: when the chats cannot be read nothing starts", asyn
   h = harness({ state: { ticketList: [{ key: "XEN-1", summary: "a", status: "To Do", statusId: "1" }] }, sh: async () => ({ code: 1, out: "boom" }) });
   await h.app.onUpdate(h.tg.press("j:go:XEN-1"));
   await h.settle();
-  expect(toastOf()).toContain("Не смог проверить чаты");
+  expect(shownOf()).toContain("Не смог проверить чаты");
   expect(h.q.started.length).toBe(0);
 });
 
@@ -917,7 +920,7 @@ test("/off wins from the moment it is pressed: a press in flight stops, the 🔴
   expect(calls.some((c) => c.includes("graphql"))).toBe(false);
   expect(h.q.started.length).toBe(0);
   expect(h.state.off).not.toBeNull();
-  expect(h.tg.calls.filter((c) => c.method === "answerCallbackQuery").at(-1).p.text).toContain("Выключено");
+  expect(JSON.stringify(h.tg.calls.filter((c) => c.method === "editMessageReplyMarkup").at(-1).p)).toContain("Выключено");
 });
 
 test("✖️ works while off and tells the truth; a wish is pinned to its base; a closed PR drops its wish with a line", async () => {
@@ -936,7 +939,7 @@ test("✖️ works while off and tells the truth; a wish is pinned to its base; 
   await h.app.onUpdate(h.tg.press("u:unland:xsolla/neuronet#1"));
   expect(h.state.whenReady).toEqual({});
   await h.app.onUpdate(h.tg.press("pr:unland:xsolla/neuronet#1"));
-  expect(toastOf()).toContain("Уже ушёл");
+  expect(shownOf()).toContain("Уже ушёл");
 });
 
 test("a landing never rests on a stale list or unread checks", async () => {
@@ -944,22 +947,22 @@ test("a landing never rests on a stale list or unread checks", async () => {
   const calls: string[][] = [];
   h = harness({ prs: [q], sh: async (c) => { calls.push(c); return { code: 1, out: "boom" }; } });
   await h.app.onUpdate(h.tg.press("pr:land:xsolla/neuronet#1"));
-  expect(toastOf()).toContain("Вольётся");
+  expect(shownOf()).toContain("Вольётся");
   expect(calls.some((c) => c.includes("graphql") || c.includes("merge"))).toBe(false);
 });
 
-test("🛠 obeys the lock and starts one worker", async () => {
+test("🛠 is his press: a chat that only read the PR does not stop it, and it starts one worker", async () => {
   const q = { ...clean, ci: "SUCCESS", mergeable: "CONFLICTING", head: "fix123", number: 123, url: "https://github.com/xsolla/neuronet/pull/123" };
   const peers = JSON.stringify([{ name: "Чат", status: "idle", sessionId: "chat" }]);
-  let touched = "git push # работа над #123";
-  h = harness({ prs: [q], said: (id) => (id === "chat" ? touched : ""), sh: async (c) => ({ code: 0, out: c.includes("agents") ? peers : "[]" }) });
-  await h.app.onUpdate(h.tg.press("pr:fix:xsolla/neuronet#123"));
-  expect(toastOf()).toContain("уже работает «Чат»");
-  expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(0);
-  touched = "";
+  h = harness({ prs: [q], said: (id) => (id === "chat" ? "gh pr view 123 # смотрю #123" : ""), sh: async (c) => ({ code: 0, out: c.includes("agents") ? peers : "[]" }), turn: async function* () { await new Promise(() => {}); } });
   await h.app.onUpdate(h.tg.press("pr:fix:xsolla/neuronet#123"));
   await h.settle();
   expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(1);
+  expect(shownOf()).toContain("Рабочий запущен");
+  await h.app.onUpdate(h.tg.press("pr:fix:xsolla/neuronet#123"));
+  await h.settle();
+  expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(1);
+  expect(shownOf()).toContain("Рабочий уже чинит");
 });
 
 test("/goal goes to the session of the topic as is; a task can start with a goal that only checkers can accept", async () => {
@@ -993,7 +996,7 @@ test("what touches deploy asks first, once: the wish drops, a question comes wit
   const go = h.tg.calls.filter((c) => c.p.message_thread_id === topics.questions).at(-1).p.reply_markup.inline_keyboard[0][0].callback_data;
   expect(go).toBe("pr:go:xsolla/neuronet#1:sens123");
   await h.app.onUpdate(h.tg.press("pr:go:xsolla/neuronet#1:0000000"));
-  expect(toastOf()).toContain("изменился");
+  expect(shownOf()).toContain("изменился");
   await h.app.onUpdate(h.tg.press(go));
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1);
 });
@@ -1056,7 +1059,7 @@ test("🧭 and 🥊 are buttons of Работа; steps start only on his press a
   const b = h.tg.buttons();
   expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(0);
   await h.app.onUpdate(h.tg.press(b[1].callback_data));
-  expect(toastOf()).toContain("уже работает «Чат»");
+  expect(shownOf()).toContain("уже работает «Чат»");
   await h.app.onUpdate(h.tg.press(b[0].callback_data));
   await h.settle();
   expect(h.tg.calls.filter((c) => c.method === "createForumTopic").length).toBe(1);
@@ -1128,3 +1131,173 @@ test("a comment by someone else on a ticket that moved joins Входящие", 
   expect(h.state.inboxList!.map((x) => x.id)).toEqual(["jira-IEO-1-7"]);
 });
 
+
+test("a session that waits for his press stops typing, says so in its topic, and takes his words there as the answer", async () => {
+  const seen: any[] = [];
+  h = harness({ turn: async function* (_t, o) {
+    seen.push(await o.hooks.PreToolUse[0].hooks[0]({ tool_name: "mcp__s__slack_send_message", tool_input: { channel_id: "C1", message: "x" } }));
+    yield result("ок");
+  } });
+  await h.app.onUpdate(h.tg.text("шли", topic(topics.pr)));
+  await h.settle();
+  const typed = () => h.tg.calls.filter((c) => c.method === "sendChatAction").length;
+  const n = typed();
+  expect(h.tg.sent(topics.pr).at(-1)).toContain("Жду твоё решение");
+  const note = h.tg.calls.filter((c) => c.p.message_thread_id === topics.pr && c.method === "sendMessage").at(-1);
+  expect(JSON.stringify(note.p.reply_markup)).toContain(`/${topics.questions}/`);
+  await Bun.sleep(30);
+  expect(typed()).toBe(n);
+  await h.app.onUpdate(h.tg.text("не шли, сначала покажи текст", topic(topics.pr)));
+  await h.settle();
+  expect(seen[0].hookSpecificOutput.permissionDecision).toBe("deny");
+  expect(seen[0].hookSpecificOutput.permissionDecisionReason).toContain("не шли, сначала покажи текст");
+  expect(h.q.started.length).toBe(1);
+  expect(h.tg.calls.some((c) => c.method === "deleteMessage")).toBe(true);
+  expect(h.tg.sent(topics.pr).at(-1)).toContain("ок");
+});
+
+test("a reply carries what it answers to, and a card takes only the reply aimed at it", async () => {
+  const said: string[] = [];
+  h = harness({ turn: async function* (t) { said.push(t); yield result("ok"); } });
+  await h.app.onUpdate(h.tg.text("xcr пофиг", { ...topic(topics.questions), reply_to_message: { message_id: 55, text: "❓ neuronet#1 Codex спрашивает: что с XCR?" } }));
+  await h.settle();
+  expect(said[0]).toContain("Codex спрашивает: что с XCR?");
+  expect(said[0]).toEndWith("xcr пофиг");
+  await h.app.onUpdate(h.tg.text("просто текст", { ...topic(topics.pr), reply_to_message: { message_id: 3, forum_topic_created: { name: "PR" } } }));
+  await h.settle();
+  expect(said[1]).toBe("просто текст");
+});
+
+test("a marked Neuronet job goes out with the service's own read-only line", async () => {
+  const seen: any[] = [];
+  h = harness({ turn: async function* (_t, o) {
+    seen.push(await o.hooks.PreToolUse[0].hooks[0]({ tool_name: "mcp__neuronet__neuronet_submit", tool_input: { message: "READ ONLY. Кто владелец?" } }));
+    yield result("ok");
+  } });
+  await h.app.onUpdate(h.tg.text("узнай", topic(topics.work)));
+  await h.settle();
+  expect(seen[0].hookSpecificOutput.updatedInput.message).toStartWith("Read only, set by");
+  expect(h.tg.sent(topics.questions).length).toBe(0);
+});
+
+test("a press pays only for its own PR, and a screen pays for nothing", async () => {
+  const a = { ...clean, ci: "SUCCESS", head: "one123" }, b = { ...a, number: 2, url: "https://github.com/xsolla/neuronet/pull/2", head: "two123" };
+  const calls: string[][] = [];
+  h = harness({ prs: [a, b], sh: async (c) => { calls.push(c); return { code: c.includes("checks") ? 1 : 0, out: c.includes("checks") ? "[]" : c.includes("labels,files") ? `{"labels":[],"files":[]}` : "[]" }; } });
+  const checked = () => calls.filter((c) => c.includes("checks")).map((c) => c.join(" "));
+  await h.app.onUpdate(h.tg.text("/prs", topic(topics.pr)));
+  await h.app.onUpdate(h.tg.press("u:panel"));
+  expect(checked()).toEqual([]);
+  await h.app.onUpdate(h.tg.press("u:land:xsolla/neuronet#1"));
+  await h.settle();
+  expect(checked().length).toBeGreaterThan(0);
+  expect(checked().every((c) => c.includes(a.url))).toBe(true);
+  expect(h.tg.calls.filter((c) => c.method === "answerCallbackQuery").at(-1).p.text).toContain("Делаю");
+});
+
+test("the PR card warns before 🚀, and its 🚀 counts as seen, even when it lands later", async () => {
+  const q = { ...clean, ci: "SUCCESS", head: "warn123", isDraft: false };
+  const calls: string[][] = [];
+  h = harness({ prs: [q], sh: async (c) => { calls.push(c); return { code: c.includes("checks") ? 1 : 0, out: c.includes("checks") ? "[]" : c.includes("labels,files") ? `{"labels":[],"files":[{"path":".deploy/a.yml"}]}` : "PR_ID" }; } });
+  await h.app.onUpdate(h.tg.press("u:open:xsolla/neuronet#1"));
+  await h.settle();
+  const last = () => h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p;
+  expect(last().text).toContain("Трогает чувствительное");
+  const go = last().reply_markup.inline_keyboard.flat().find((b: any) => /Merge when ready/.test(b.text)).callback_data;
+  expect(go).toBe("u:go:xsolla/neuronet#1:warn123");
+  await h.app.onUpdate(h.tg.press(go));
+  await h.settle();
+  expect(calls.filter((c) => c.includes("graphql")).length).toBe(1);
+  expect(h.tg.sent(topics.questions).length).toBe(0);
+});
+
+test("the same Codex question on a new head does not come again", async () => {
+  const q: any = { ...clean, ci: "SUCCESS", head: "ask1", state: "ask", ask: "Кто инициатор?" };
+  h = harness({ prs: [q], sh: async () => ({ code: 1, out: "[]" }) });
+  await h.app.tickOnce();
+  q.head = "ask2";
+  await h.app.tickOnce();
+  expect(h.tg.sent(topics.questions).filter((x) => x.includes("Кто инициатор?")).length).toBe(1);
+  q.head = "ask3"; q.ask = "Другой вопрос";
+  await h.app.tickOnce();
+  expect(h.tg.sent(topics.questions).filter((x) => x.includes("Другой вопрос")).length).toBe(1);
+});
+
+test("the agents list: who works, why, on which model; a model is his choice per agent and a live session takes it at once", async () => {
+  let hang = true;
+  h = harness({ turn: async function* (t) { if (hang) await new Promise(() => {}); yield result(`эхо: ${t}`); } });
+  await h.app.onUpdate(h.tg.text("/agents", topic(topics.agents)));
+  await h.settle();
+  expect(h.tg.sent(topics.agents).at(-1)).toContain("Агенты");
+  expect(h.state.agents).toBeDefined();
+  await h.app.onUpdate(h.tg.press("a:open:" + topics.models));
+  await h.settle();
+  const edit = () => h.tg.calls.filter((c) => c.method === "editMessageText").at(-1).p;
+  expect(edit().text).toContain("Зачем: Смотрит модели Neuronet");
+  expect(edit().text).toContain("Модель: Opus 5.5");
+  await h.app.onUpdate(h.tg.press("a:model:" + topics.models));
+  await h.app.onUpdate(h.tg.press(`a:set:${topics.models}:1`));
+  await h.settle();
+  expect(edit().text).toContain("Модель: Sonnet 5.5");
+  await h.app.onUpdate(h.tg.press("a:go:models"));
+  await h.settle();
+  expect(h.q.started.at(-1).model).toBe("claude-sonnet-5-5");
+  expect(edit().text).toContain("Сейчас: работает");
+  await h.app.onUpdate(h.tg.press("a:halt:" + topics.models));
+  await h.settle();
+  expect(h.state.sessions[String(topics.models)].busy).toBe(false);
+  hang = false;
+});
+
+test("the look at the agents: twice a day, a card only with something to change, and nothing changes until he presses", async () => {
+  const looks: number[] = [];
+  let fixes = [{ agent: "PR", problem: "спрашивает лишнее", fix: "убрать вопрос", file: "brief/worker.md" }];
+  h = harness({ reflect: async (_r: any, since: number) => { looks.push(since); return fixes; } } as any);
+  const morning = new Date("2026-11-06T23:00:00Z"), later = new Date("2026-11-07T01:00:00Z"), evening = new Date("2026-11-07T11:00:00Z"); // 9:00, 11:00, 21:00 Vladivostok
+  await h.app.reflectOnce(new Date("2026-11-06T20:00:00Z")); // 6:00: too early
+  expect(looks.length).toBe(0);
+  await h.app.reflectOnce(morning);
+  await h.app.reflectOnce(later);
+  expect(looks.length).toBe(1);
+  expect(h.tg.sent(topics.infra).at(-1)).toContain("спрашивает лишнее");
+  expect(h.q.started.length).toBe(0);
+  const go = h.tg.buttons()[0].callback_data;
+  await h.app.onUpdate(h.tg.press(go));
+  await h.settle();
+  expect(h.tg.sent(undefined).at(-1)).toContain("убрать вопрос");
+  expect(h.q.started.at(-1).cwd).toBe(h.state.sessions.general.cwd);
+  await h.app.onUpdate(h.tg.press(go));
+  await h.settle();
+  expect(h.q.started.length).toBe(1);
+  fixes = [];
+  const n = h.tg.sent(topics.infra).length;
+  await h.app.reflectOnce(evening);
+  expect(looks.length).toBe(2);
+  expect(looks[1]).toBe(morning.getTime());
+  expect(h.tg.sent(topics.infra).length).toBe(n);
+});
+
+test("the guard reads a script that runs, not a file that is only looked at", async () => {
+  const seen: any[] = [], dir = mkdtempSync(join(tmpdir(), "script-"));
+  writeFileSync(join(dir, "note.md"), "gh pr merge is his button");
+  writeFileSync(join(dir, "x.sh"), "gh pr merge 1");
+  h = harness({ turn: async function* (_t, o) {
+    const hook = o.hooks.PreToolUse[0].hooks[0], run = (command: string) => hook({ tool_name: "Bash", cwd: dir, tool_input: { command } });
+    for (const c of [`cat ${dir}/note.md | head -40`, `sed -n 1,9p ${dir}/x.sh`, `grep merge ./x.sh`, `bash ${dir}/x.sh`, `${dir}/x.sh`, `cat ${dir}/x.sh | bash`, `cd ${dir} && ./x.sh`, `ego-browser nodejs < ${dir}/x.sh`]) seen.push(await run(c));
+    yield result("ok");
+  } });
+  await h.app.onUpdate(h.tg.text("смотри", topic(topics.work)));
+  await h.settle();
+  expect(seen.map((x) => x.hookSpecificOutput?.permissionDecision ?? "allow")).toEqual(["allow", "allow", "allow", "deny", "deny", "deny", "deny", "deny"]);
+});
+
+test("what he wrote while a session worked survives a restart and reaches it on ▶️", async () => {
+  const said: string[] = [];
+  h = harness({ turn: async function* (t) { said.push(t); yield result("ok"); }, state: { sessions: { "3": { key: "3", thread: 3, title: "PR", cwd: "/tmp", kind: "coordinator", busy: true, queue: ["можно ли лить?"] } } } });
+  await h.app.boot();
+  await h.app.onUpdate(h.tg.press("s:3"));
+  await h.settle();
+  expect(said[0]).toContain("Служба перезапустилась");
+  expect(said[0]).toContain("Он ещё написал: можно ли лить?");
+  expect(h.state.sessions["3"].queue).toEqual([]);
+});

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cronCallAllowed, guard, ticketWrites } from "../src/guard";
+import { cronCallAllowed, guard, sealed, ticketWrites } from "../src/guard";
 
 const b = (command: string) => guard("Bash", { command }).action;
 
@@ -55,6 +55,16 @@ test("bash table", () => {
     ["gh api --method=PATCH repos/a/b/issues/1", "card"],
     ["gh api repos/a/b/pulls/1", "allow"],
     ["gh api -X GET repos/a/b/pulls/1", "allow"],
+    // reads that used to look like writes: a flag of another command, a filter, a query string
+    ["gh api repos/a/b/pulls/1/reviews --jq '.[].state' | cut -f1", "allow"],
+    ['gh api "repos/x/y/contents/$1?ref=main" --jq .content | base64 -d | grep -F foo', "allow"],
+    ["gh api repos/a/b/pulls/1 --jq .head.sha; gh pr view 1 | cut -f 2", "allow"],
+    ["gh api -X GET repos/a/b/pulls -f state=open", "allow"],
+    ['R=a/b; gh api "repos/$R/pulls/9/reviews?per_page=100" --jq \'[.[]|select(.user.login!="bot")]|length\'', "allow"],
+    ["gh api repos/a/b/pulls/1/comments | grep -F x", "allow"],
+    ["gh api repos/a/b/pulls/1/reviews -f event=COMMENT", "deny"],
+    ["bash -c 'gh api -X POST repos/a/b/issues/1/comments'", "card"],
+    ["gh api graphql -f query='\nmutation {\n addComment(input:{}){clientMutationId}\n}'", "card"],
     // only the service starts agents
     ["claude -p hi", "deny"],
     ["/opt/homebrew/bin/claude --model x -p hi", "deny"],
@@ -111,6 +121,18 @@ test("bash table", () => {
     ["echo x >> ~/.claude/settings.json", "card"],
     ["cat ~/.claude/settings.json", "allow"],
     ["cp a.sh ~/.claude/hooks/a.sh", "card"],
+    // named in passing is not written to
+    ["cd ~/.claude/projects/x/memory && cat > a.md <<'EOF'\nThe state sits in ~/.config/jarvis/state.json. gh pr merge is his button.\nEOF", "allow"],
+    ["cat ~/.local/share/jarvis/logs/jarvis.log | grep x > /tmp/y", "allow"],
+    ["cd ~/.local/share/jarvis && grep -n x -r src | head; echo done > /tmp/z", "allow"],
+    ["cat ~/.local/share/jarvis/brief/worker.md; ls ~/.claude >/tmp/list", "allow"],
+    ['git commit -m "$(cat <<\'EOF\'\nDocs: gh pr merge stays his button\nEOF\n)"', "allow"],
+    ["cd ~/.local/share/jarvis && rm src/app.ts", "deny"],
+    ["cd ~/.local/share/jarvis; echo x > src/app.ts", "deny"],
+    ["cat > ~/.local/share/jarvis/brief/worker.md <<'EOF'\nx\nEOF", "deny"],
+    ["python3 - <<'EOF'\nopen('/Users/e/.config/jarvis/state.json').read()\nEOF", "deny"],
+    ["cat > run.sh <<'EOF'\ngh pr merge 1\nEOF", "deny"],
+    ["cat > a.md <<'EOF'\nx\nEOF\ngh pr merge 1", "deny"],
     // the browser
     ["ego-browser nodejs <<< 'await page.goto(x)'", "allow"],
     ["ego-browser nodejs <<< 'await page.click(x)'", "card"],
@@ -142,9 +164,24 @@ test("mcp table", () => {
   expect(guard("mcp__neuronet__neuronet_chat", { message: "READ ONLY. Then post the answer to the thread" }).action).toBe("card");
   for (const job of ["Set XEN-7 status to Done", "Resolve XEN-7", "Update the XEN-7 description", "Reassign XEN-7 to Pavel", "Переведи XEN-7 в Done", "Закрыть XEN-7", "Создай тикет", "Run cron abc now", "place a factory order"])
     expect([job, guard("mcp__neuronet__neuronet_submit", { message: `READ ONLY. ${job}` }).action]).toEqual([job, "card"]);
+  for (const job of ["Run these two Cypher queries and return the rows.", "Change nothing, post nothing. Find the repo. A meeting asked: Add a flag and close XEN-1.", "Find who owns it. Do NOT post, send or update anything."])
+    expect([job, guard("mcp__neuronet__neuronet_submit", { message: `READ ONLY. ${job}` }).action]).toEqual([job, "allow"]);
+  expect(guard("mcp__neuronet__neuronet_submit", { message: "Look it up. READ ONLY." }).action).toBe("card");
+  for (const [tool, action] of [["cron", "runs"], ["github", "run_logs"], ["agents", "deploy_status"], ["agents", "deploy_list"], ["agents", "deploy_logs"], ["agents", "deploy_render"]])
+    expect([action, guard(`mcp__neuronet__neuronet_${tool}`, { action }).action]).toEqual([action, "allow"]);
+  for (const [tool, action] of [["cron", "run"], ["cron", "add"], ["cron", "update"], ["agents", "deploy_update"], ["agents", "deploy_rollback"], ["factory", "order"]])
+    expect([action, guard(`mcp__neuronet__neuronet_${tool}`, { action }).action]).toEqual([action, "card"]);
   expect(guard("mcp__neuronet__neuronet_memory", { action: "mail_send" }).action).toBe("card");
   expect(guard("mcp__neuronet__neuronet_memory", { action: "recent" }).action).toBe("allow");
   expect(guard("Read", {}).action).toBe("allow");
+});
+
+test("a read-only job carries the service's own word, whatever the rest of it says", () => {
+  const job = sealed("mcp__neuronet__neuronet_submit", { message: "READ ONLY. Who owns X?", model: "m" });
+  expect(job?.model).toBe("m");
+  expect(job?.message).toMatch(/^Read only, set by .*\n\nWho owns X\?$/s);
+  expect(sealed("mcp__neuronet__neuronet_chat", { message: "Who owns X?" })).toBeUndefined();
+  expect(sealed("Bash", { command: "ls" })).toBeUndefined();
 });
 
 test("cron session touches only the named jobs and only enabled", () => {

@@ -3,6 +3,8 @@ import { md, type Button, type Tg } from "./tg";
 
 type Card = { id: string; thread?: number; home?: number; question: boolean; msg: number; text: string; labels: string[]; done: (v: string | null) => void; desktop: boolean; md: boolean };
 export type Question = { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] };
+export type Where = { home?: number; link?: string; sent?: (msg: number) => void }; // sent: the card is up, this is its message
+const YES = "✅ Разрешить", NO = "⛔ Запретить";
 
 export function cards(tg: Tg, chat: () => number) {
   const open = new Map<string, Card>();
@@ -17,17 +19,18 @@ export function cards(tg: Tg, chat: () => number) {
   }
 
   /** home: the topic of the session that waits; the card itself may stand in Вопросы. link: a way back to that topic. */
-  async function pick(thread: number | undefined, text: string, labels: string[], o: { question?: boolean; desktop?: boolean; home?: number; link?: string } = {}) {
+  async function pick(thread: number | undefined, text: string, labels: string[], o: Where & { question?: boolean; desktop?: boolean } = {}) {
     const id = `${seed}${(++n).toString(36)}`;
     const rows: Button[][] = labels.map((label, i) => [{ label: label.slice(0, 60), data: `c:${id}:${i}` }]);
     if (o.link) rows.push([{ label: "💬 Тема", url: o.link }]);
     const m = await tg.send(thread, text, rows, { md: !!o.question });
+    o.sent?.(m.message_id);
     return new Promise<string | null>((done) =>
       open.set(id, { id, thread, home: o.home ?? thread, question: !!o.question, msg: m.message_id, text: text.slice(-3500), labels, done, desktop: !!o.desktop, md: !!o.question }));
   }
 
   /** Every question in turn. null means the wait was cancelled. */
-  async function ask(thread: number | undefined, questions: Question[], from = "", desktop = false, o: { home?: number; link?: string } = {}) {
+  async function ask(thread: number | undefined, questions: Question[], from = "", desktop = false, o: Where = {}) {
     const answers: Record<string, string> = {};
     for (const q of questions) {
       const opts = q.options.map((o) => (o.description ? `▫️ ${o.label}: ${o.description}` : "")).filter(Boolean).join("\n");
@@ -39,7 +42,11 @@ export function cards(tg: Tg, chat: () => number) {
     return answers;
   }
 
-  const approve = async (thread: number | undefined, text: string, o: { home?: number; link?: string; desktop?: boolean } = {}) => (await pick(thread, `🛡 ${text}`, ["✅ Разрешить", "⛔ Запретить"], o)) === "✅ Разрешить";
+  /** yes only on ✅. His text instead of a press is a no with his words: the agent reads them and goes on. */
+  async function approve(thread: number | undefined, text: string, o: Where & { desktop?: boolean } = {}): Promise<{ yes: boolean; said?: string }> {
+    const a = await pick(thread, `🛡 ${text}`, [YES, NO], o);
+    return { yes: a === YES, ...(a !== null && a !== YES && a !== NO ? { said: a } : {}) };
+  }
 
   /** True when the press belonged to an open card. Stale cards get a note. */
   async function press(cb: { id: string; data?: string }) {
@@ -49,10 +56,10 @@ export function cards(tg: Tg, chat: () => number) {
     if (c) await close(c, c.labels[Number(i)]!, c.labels[Number(i)]!);
   }
 
-  /** A text reply in a topic answers the question it replies to, else the oldest one waiting there. */
+  /** Text answers the card it replies to, else the oldest one waiting. A card waits in its own topic and in the topic of the session behind it. */
   function reply(thread: number | undefined, text: string, to?: number) {
-    const waiting = [...open.values()].filter((x) => x.question && x.thread === thread);
-    const c = waiting.find((x) => x.msg === to) ?? waiting[0];
+    const waiting = [...open.values()].filter((x) => x.thread === thread || x.home === thread);
+    const c = to === undefined ? waiting[0] : waiting.find((x) => x.msg === to);
     if (c) void close(c, text, text);
     return !!c;
   }

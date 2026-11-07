@@ -39,6 +39,7 @@ export type AppDeps = {
   reflect?: (recs: Rec[], since: number) => Promise<Fix[]>; // twice a day: how the agents worked, and what to change
   judge?: (rec: Rec) => Promise<{ done: boolean; why: string }>; // is a quiet task over?
   cloud?: Cloud; // work that does not need this Mac
+  hear?: (file: string) => Promise<string>; // a voice note as text, on this Mac
   log: (...a: unknown[]) => void;
 };
 
@@ -547,14 +548,28 @@ export function createApp(d: AppDeps) {
     await tg.send(thread, d.away.get() ? "Away включён: вопросы из чатов Desktop идут в тему Вопросы." : "Away выключен: вопросы снова в приложении.");
   }
 
+  let ears: Promise<unknown> = Promise.resolve(); // one note at a time, in his order: the model is a gigabyte of memory
+  /** His voice note becomes his text, so words, cards and agents take it like anything he typed. He sees what was heard. */
+  async function listen(m: any, thread: number | undefined) {
+    if (isOff()) return void (await tg.send(thread, "Выключено. /on включает."));
+    void tg.typing(thread).catch(() => {});
+    const got = ears.then(async () => d.hear!(await tg.file((m.voice ?? m.video_note ?? m.audio).file_id, d.files!))).catch((e) => { log("voice", String(e)); return ""; });
+    ears = got;
+    const heard = await got;
+    if (!heard) return void (await tg.send(thread, "Не разобрал голосовое. Запиши ещё раз или напиши текстом."));
+    void tg.send(thread, `🎙 ${short(heard, 300)}`, undefined, { quiet: true }).catch(() => {});
+    return { ...m, text: [m.caption, heard].filter(Boolean).join("\n"), heard: true };
+  }
+
   async function route(m: any) {
     const thread: number | undefined = m.is_topic_message ? m.message_thread_id : undefined;
     let text: string = (m.text ?? m.caption ?? "").trim().replace(/^\/goal@\w+/, "/goal"); // the bot menu adds its name
     const media = m.photo?.at(-1) ?? m.document;
-    if (!text && !media) { if (MEDIA.some((k) => m[k])) await tg.send(thread, "Пока понимаю текст, фото и файлы."); return; }
+    if (!text && !media) { if (MEDIA.some((k) => m[k])) await tg.send(thread, "Пока понимаю текст, голос, фото и файлы."); return; }
     if (isOff()) return void (await tg.send(thread, "Выключено. /on включает."));
     const answered = m.reply_to_message?.forum_topic_created ? undefined : m.reply_to_message; // every message in a topic "replies" to the topic itself
     if (text && !media && cards.reply(thread, text, answered?.message_id)) return;
+    if (m.heard) text = `[Голосовое, распознано машиной: имена и термины могут быть с ошибками.]\n${text}`;
     if (media) {
       const path = d.files ? await tg.file(media.file_id, d.files).catch((e) => { log("file", String(e)); return null; }) : null;
       if (!path) return void (await tg.send(thread, "Файл не скачался. Telegram отдаёт ботам файлы до 20 МБ."));
@@ -837,10 +852,11 @@ export function createApp(d: AppDeps) {
 
   async function onUpdate(u: any) {
     if (u.callback_query) { const at = performance.now(); await onPress(u.callback_query); return log("press", String(u.callback_query.data).slice(0, 44), `${Math.round(performance.now() - at)} ms`); }
-    const m = u.message;
+    let m = u.message;
     if (!m) return;
     if (!allowed(cfg, m.from, m.chat)) return void log("drop", `from ${m.from?.id} chat ${m.chat?.id}`);
     const where = m.is_topic_message ? m.message_thread_id : undefined;
+    if (d.hear && d.files && (m.voice || m.video_note || m.audio)) { m = await listen(m, where); if (!m) return; }
     const sw = SWITCH.exec(m.text ?? "");
     if (sw) return onCommand(sw[1]!.toLowerCase(), where);
     const cmd = COMMAND.exec(m.text ?? "");

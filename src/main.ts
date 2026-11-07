@@ -65,6 +65,20 @@ async function sh(cmd: string[]) {
   return { code: await p.exited, out: out || err };
 }
 
+const EAR = join(HOME, ".cache/jarvis/models/ggml-large-v3-turbo-q5_0.bin");
+const NAMES = "Jarvis, Neuronet, Claude, Opus, Haiku, Codex, GitHub, PR, Jira, Telegram, Slack, ревью, драфт, мёрдж, фабрика."; // whisper spells a name right once it has seen it
+/** A voice note as text. Runs here and ends: nothing leaves the Mac, nothing stays in memory, the note is not kept. */
+export async function hear(file: string) {
+  const wav = `${file}.wav`;
+  try {
+    const a = await sh(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", file, wav]);
+    if (a.code) throw new Error(`afconvert ${a.code}`);
+    const r = await sh(["whisper-cli", "-m", EAR, "-f", wav, "-l", "ru", "-nt", "-np", "-otxt", "-of", file, "--prompt", NAMES]);
+    if (r.code) throw new Error(`whisper-cli ${r.code}`);
+    return readFileSync(`${file}.txt`, "utf8").replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim(); // [BLANK_AUDIO] is no word of his
+  } finally { for (const f of [file, wav, `${file}.txt`]) rmSync(f, { force: true }); }
+}
+
 const lines = (f: string) => { try { return readFileSync(f, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
 /** What the Инфра agent has to look at: what tripped agents, what grew too big, what waits for a look. */
 function papercuts() {
@@ -355,7 +369,7 @@ async function run() {
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg),
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });

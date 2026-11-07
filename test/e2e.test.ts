@@ -1020,7 +1020,27 @@ test("a photo reaches the agent as a local file, a voice note does not", async (
   expect(said[0]).toContain("shot.jpg");
   expect(h.tg.calls.find((c) => c.method === "getFile")!.p.file_id).toBe("big");
   await h.app.onUpdate(h.tg.text("", { ...topic(topics.work), text: undefined, voice: { file_id: "v" } }));
-  expect(h.tg.sent(topics.work).at(-1)).toContain("текст, фото и файлы");
+  expect(h.tg.sent(topics.work).at(-1)).toContain("голос, фото и файлы");
+});
+
+test("a voice note reaches the agent as his words, he sees what was heard, words and cards take it too", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "inbox-"));
+  const said: string[] = [];
+  let heard = "проверь пул реквест";
+  h = harness({ files: dir, hear: async () => heard, turn: async function* (t) { said.push(t); yield result("ok"); } } as any);
+  const voice = { ...topic(topics.work), text: undefined, voice: { file_id: "v" } };
+  await h.app.onUpdate(h.tg.text("", voice));
+  await h.settle();
+  expect(said[0]).toContain("проверь пул реквест");
+  expect(said[0]).toContain("Голосовое");
+  expect(h.tg.sent(topics.work).some((s) => s.startsWith("🎙 проверь"))).toBe(true);
+  heard = "";
+  await h.app.onUpdate(h.tg.text("", voice));
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Не разобрал");
+  heard = "уезжаю";
+  await h.app.onUpdate(h.tg.text("", voice));
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Away включён");
+  expect(said.length).toBe(1);
 });
 
 test("the bus: a running agent hears at once, a sleeping one waits for his press, and a circle of agents stops", async () => {

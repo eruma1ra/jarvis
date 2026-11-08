@@ -1438,10 +1438,17 @@ test("☁️ his words go to Neuronet read-only, the tick brings the answer back
   expect(h.state.jobs).toEqual({});
 });
 
-test("a long gap between ticks says the Mac slept", async () => {
-  h = harness({ state: { alive: Date.now() - 30 * 60_000 } });
+test("a sleep is one message: wakes edit it, the battery is named, a long awake closes it", async () => {
+  h = harness({ state: { alive: Date.now() - 30 * 60_000 }, sh: async (c) => ({ code: 0, out: c[0] === "pmset" ? "Now drawing from 'Battery Power'" : "[]" }) });
   await h.app.tickOnce();
-  expect(h.tg.sent(topics.alerts).at(-1)).toContain("Mac спал 30 мин");
+  expect(h.tg.sent(topics.alerts).at(-1)).toContain("Mac спит с");
+  expect(h.tg.sent(topics.alerts).at(-1)).toContain("Подключи зарядку");
+  h.state.alive = Date.now() - 15 * 60_000;
   await h.app.tickOnce();
+  expect(h.tg.sent(topics.alerts).length).toBe(1);
+  expect(h.state.nap.wakes).toBe(1);
+  h.state.nap.last = Date.now() - 31 * 60_000;
+  await h.app.tickOnce();
+  expect(h.state.nap).toBeUndefined();
   expect(h.tg.sent(topics.alerts).length).toBe(1);
 });

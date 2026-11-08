@@ -18,7 +18,7 @@ import type { Tg } from "./tg";
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboards?: Record<string, string> };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -48,6 +48,7 @@ const SWEEP = [9, 18]; // Jira sweep hours, Vladivostok
 const REFLECT = [8, 20]; // the look at the agents, Vladivostok: after the night, after the day
 const KEEP_DONE = 24 * 3_600_000, QUIET = 3 * 3_600_000, ABANDONED = 72 * 3_600_000; // a finished task stays a day to be read; a quiet one gets a look; nothing lies open for ever
 const SLEPT = 10 * 60_000; // the tick runs every 2 minutes: a gap this long means the Mac slept
+const NAP_OVER = 30 * 60_000; // awake this long without a gap: the sleep is over
 const LOOP = /^\/loop(?:@\w+)?\s+(?:stop|стоп|(\d+)\s*(m|min|м|мин|h|ч)\w*\s+([\s\S]+))$/i;
 const AWAY_ON = /^(?:away|включи away|режим away|уезжаю|я уехал|я уезжаю|за рулём|пиши в телегу)\.?$/i, AWAY_OFF = /^(?:выключи away|я вернулся|я дома|я за компом)\.?$/i;
 const TG_NOTE = "Ответ пойдёт в Telegram: коротко, без кода, секретов и персональных данных, только статусы и ссылки.";
@@ -277,6 +278,7 @@ export function createApp(d: AppDeps) {
     const away = d.away.get();
     let clip: boolean | undefined;
     const out = ["🎛 <b>Пульт Jarvis</b>", state.off ? "🔴 Всё выключено" : "🟢 Всё работает", `✈️ Away: ${away ? "вкл, вопросы из Desktop идут сюда" : "выкл"}`, ...(state.autopilot ? ["🛫 Автопилот: агенты решают сами, вопросов не будет"] : [])];
+    out.push((await battery().catch(() => false)) ? "🔋 Mac на батарее: с закрытой крышкой уснёт" : `💻 Mac работает${state.nap ? `, спал с ${clock(state.nap.since)}` : ""}`);
     const [list, codex, memory, others] = await Promise.all([ // each read is slow alone: a press does not pay for them in turn
       openPrs(d.paperclip, d.hub, { cached: true }).catch((e) => e as Error), d.sh(["pgrep", "-f", CODEX_MARK]), d.sh(["curl", "-sf", "-m", "2", MEMORY_HEALTH]), peers(),
     ]);
@@ -897,10 +899,27 @@ export function createApp(d: AppDeps) {
       (e) => tg.send(t.pr, `${what}: ${pr.url}\nРабочего не завёл: ${String(e).slice(0, 200)}`).then(() => false));
   }
 
+  const battery = async () => /Battery Power/.test((await d.sh(["pmset", "-g", "batt"])).out);
+  /** One message per sleep, edited in place: on battery with the lid shut the Mac wakes for a minute every 15, and each wake used to post a line. */
+  async function napped(now: number, gap: number) {
+    const nap = state.nap;
+    if (gap <= SLEPT) {
+      if (nap && now - nap.last > NAP_OVER) { state.nap = undefined; await tg.edit(nap.id, `☀️ Mac спал с ${clock(nap.since)} до ${clock(nap.last)}. Сейчас работает.`, []).catch((e) => log("slept", String(e))); }
+      return;
+    }
+    const since = nap?.since ?? now - gap, wakes = nap ? nap.wakes + 1 : 0;
+    const why = (await battery()) ? "\n🔋 Он на батарее: с закрытой крышкой спит, кнопки и агенты стоят. Подключи зарядку." : "";
+    const text = `💤 Mac спит с ${clock(since)}.${wakes ? ` Просыпался на минуту ${wakes} раз, последний в ${clock(now)}.` : ""}${why}`;
+    try {
+      if (nap && (await tg.edit(nap.id, text, []))) state.nap = { ...nap, last: now, wakes };
+      else state.nap = { id: (await tg.send(t.alerts, text, undefined, { quiet: true })).message_id, since, last: now, wakes };
+    } catch (e) { log("slept", String(e)); if (nap) state.nap = { ...nap, last: now, wakes }; }
+  }
+
   async function tickOnce() {
     const now = Date.now(), gap = now - (state.alive ?? now);
     state.alive = now;
-    if (gap > SLEPT) await tg.send(t.alerts, `💤 Mac спал ${Math.round(gap / 60_000)} мин. В это время кнопки и агенты не работали.`, undefined, { quiet: true }).catch((e) => log("slept", String(e)));
+    await napped(now, gap);
     if (isOff()) return;
     await landWaiting();
     await tick({

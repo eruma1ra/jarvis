@@ -18,7 +18,7 @@ import type { Tg } from "./tg";
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboards?: Record<string, string> };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -48,6 +48,7 @@ const SWEEP = [9, 18]; // Jira sweep hours, Vladivostok
 const REFLECT = [8, 20]; // the look at the agents, Vladivostok: after the night, after the day
 const KEEP_DONE = 24 * 3_600_000, QUIET = 3 * 3_600_000, ABANDONED = 72 * 3_600_000; // a finished task stays a day to be read; a quiet one gets a look; nothing lies open for ever
 const SLEPT = 10 * 60_000; // the tick runs every 2 minutes: a gap this long means the Mac slept
+const LOGGED_OUT = /OAuth session expired|Failed to authenticate|Not logged in|Please run \/login/i;
 const NAP_OVER = 30 * 60_000; // awake this long without a gap: the sleep is over
 const LOOP = /^\/loop(?:@\w+)?\s+(?:stop|стоп|(\d+)\s*(m|min|м|мин|h|ч)\w*\s+([\s\S]+))$/i;
 const AWAY_ON = /^(?:away|включи away|режим away|уезжаю|я уехал|я уезжаю|за рулём|пиши в телегу)\.?$/i, AWAY_OFF = /^(?:выключи away|я вернулся|я дома|я за компом)\.?$/i;
@@ -74,10 +75,25 @@ export const allowed = (cfg: Config, from?: { id: number }, chat?: { id: number 
   !!cfg.ownerId && !!cfg.groupId && from?.id === cfg.ownerId && chat?.id === cfg.groupId;
 
 export function createApp(d: AppDeps) {
-  const { cfg, state, tg, save, log } = d;
+  const { cfg, state, tg, save } = d;
   const chat = () => cfg.groupId;
   const cards = makeCards(tg, chat);
   const t = cfg.topics;
+  /** A lost Claude login fails every agent at once: one alert, edited when the login is back, never a line per failure. */
+  const log = (...a: unknown[]) => {
+    d.log(...a);
+    if (state.loggedOut || !LOGGED_OUT.test(a.map(String).join(" "))) return;
+    state.loggedOut = { id: 0, at: Date.now() };
+    save();
+    void tg.send(t.alerts, "🔑 Claude на Mac вышел из аккаунта: агенты не работают. Войди в терминале: claude auth login").then((m) => { if (state.loggedOut) state.loggedOut.id = m.message_id; save(); }, (e) => d.log("auth", String(e)));
+  };
+  async function loginBack() {
+    const was = state.loggedOut;
+    if (!was || Date.now() - was.at < 10 * 60_000) return;
+    if (!/"loggedIn":\s*true/.test((await d.sh(["claude", "auth", "status"])).out)) return;
+    state.loggedOut = undefined;
+    if (was.id) await tg.edit(was.id, `✅ Claude снова в аккаунте с ${clock()}. Агенты работают.`, []).catch((e) => d.log("auth", String(e)));
+  }
   let chain: Promise<unknown> = Promise.resolve();
   let stopping = false; // /off is pressed: everything counts as off from this moment, the chain may still be busy
   const isOff = () => !!state.off || stopping;
@@ -920,6 +936,7 @@ export function createApp(d: AppDeps) {
     const now = Date.now(), gap = now - (state.alive ?? now);
     state.alive = now;
     await napped(now, gap);
+    await loginBack().catch((e) => d.log("auth", String(e)));
     if (isOff()) return;
     await landWaiting();
     await tick({
@@ -1098,6 +1115,6 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { tell, offer, boot, poll, onUpdate, tickOnce, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { tell, offer, boot, poll, onUpdate, tickOnce, log, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

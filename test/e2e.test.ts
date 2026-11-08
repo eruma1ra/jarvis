@@ -1452,3 +1452,20 @@ test("a sleep is one message: wakes edit it, the battery is named, a long awake 
   expect(h.state.nap).toBeUndefined();
   expect(h.tg.sent(topics.alerts).length).toBe(1);
 });
+
+test("a lost Claude login is one alert, edited when the login is back", async () => {
+  let inn = false;
+  h = harness({ sh: async (c) => ({ code: 0, out: c[0] === "claude" ? `{"loggedIn": ${inn}}` : "[]" }) });
+  h.app.log("tickets", "Error: Failed to authenticate: OAuth session expired and could not be refreshed");
+  h.app.log("inbox", "Error: Failed to authenticate: OAuth session expired and could not be refreshed");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(h.tg.sent(topics.alerts).length).toBe(1);
+  expect(h.tg.sent(topics.alerts)[0]).toContain("claude auth login");
+  h.state.loggedOut.at = Date.now() - 11 * 60_000;
+  await h.app.tickOnce();
+  expect(h.state.loggedOut).toBeDefined();
+  inn = true;
+  await h.app.tickOnce();
+  expect(h.state.loggedOut).toBeUndefined();
+  expect(h.tg.sent(topics.alerts).length).toBe(1);
+});

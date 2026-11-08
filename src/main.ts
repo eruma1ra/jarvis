@@ -377,10 +377,12 @@ async function run() {
   await app.boot();
   log("jarvis запущен");
   setInterval(() => app.tickOnce().catch((e) => log("tick", String(e))), 120_000);
-  const alertsTick = () => app.alertsOnce().catch((e) => log("alerts", String(e)));
+  // Without a Claude login every background run fails: they wait until tickOnce sees the login back.
+  const alertsTick = () => app.loggedOut() ? undefined : app.alertsOnce().catch((e) => log("alerts", String(e)));
   setTimeout(alertsTick, 60_000);
   setInterval(alertsTick, 3_600_000);
   const ticketsTick = () => {
+    if (app.loggedOut()) return;
     app.papercutsOnce().catch((e) => log("papercuts", String(e)));
     app.sweepOnce().catch((e) => log("sweep", String(e)));
     app.reflectOnce().catch((e) => log("reflect", String(e)));

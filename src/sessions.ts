@@ -6,8 +6,8 @@ import type { Cards, Question, Where } from "./cards";
 import { BROWSER, browserSites, grantable, guard, sealed, ticketWrites } from "./guard";
 import type { Tg } from "./tg";
 
-export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[]; doneAt?: number; looked?: number };
-type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; shown?: number; bg: number };
+export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[]; doneAt?: number; looked?: number; judged?: number; handoff?: string };
+type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; shown?: number; bg: number; ctx?: number };
 
 export type SessionDeps = {
   tg: Tg; cards: Cards; chat: () => number; query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | AsyncIterable<SDKMessage>;
@@ -46,6 +46,8 @@ function withScripts(input: any, cwd: string | undefined, own: string) {
 const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
 const pass = (updatedInput: any) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, updatedInput } });
 const refusal = (said?: string) => (said ? `Элимир ответил вместо кнопки: ${said}` : "Элимир запретил это действие.");
+
+const FRESH = 300_000; // tokens of context after which a topic session starts over
 
 export function sessions(d: SessionDeps) {
   const live = new Map<string, Live>();
@@ -148,6 +150,8 @@ export function sessions(d: SessionDeps) {
     if (m.type === "system" && m.subtype === "background_tasks_changed") { l.bg = m.tasks.length; return; }
     if (m.type === "rate_limit_event") return d.limit?.(m.rate_limit_info);
     if (m.type === "assistant") {
+      const u = m.message.usage;
+      if (u) l.ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
       const t = m.message.content.findLast?.((b: any) => b.type === "tool_use");
       if (t) { l.doing = doing(t); void showLine(rec, l); }
       if (!l.aborted && !rec.busy) { rec.busy = true; d.save(); } // a background task woke the session: the panel must not say idle
@@ -162,6 +166,8 @@ export function sessions(d: SessionDeps) {
     if (text?.trim()) await say(rec, text);
     if (rec.closed) await d.tg.call("closeForumTopic", { chat_id: d.chat(), message_thread_id: rec.thread }).catch((e) => d.log("close", String(e)));
     clearTimeout(l.idle);
+    // A topic that lives for days grew to 613k context, and every new message paid for all of it: past FRESH it starts over from its last report.
+    if (rec.kind === "coordinator" && !more && !l.bg && (l.ctx ?? 0) > FRESH && text?.trim()) { rec.sessionId = undefined; rec.handoff = text.slice(-4000); d.save(); return leave(l); }
     l.idle = setTimeout(() => { if (!rec.busy && !l.bg) leave(l); }, d.idleMs);
   }
 
@@ -171,7 +177,7 @@ export function sessions(d: SessionDeps) {
     async function* input() {
       while (!l.ended) {
         const t = l.queue.shift();
-        if (t !== undefined) yield user(t);
+        if (t !== undefined) { const h = rec.handoff; if (h) { rec.handoff = undefined; d.save(); } yield user(h ? `[Эта тема началась заново: старый контекст стал слишком большим. Твой последний отчёт в ней:]\n${h}\n\n[Новое сообщение:]\n${t}` : t); }
         else await new Promise<void>((r) => (l.wake = r));
       }
     }

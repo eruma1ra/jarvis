@@ -994,7 +994,9 @@ export function createApp(d: AppDeps) {
       r.at ??= now;
       if (r.pr || now - r.at < QUIET || now - (r.looked ?? 0) < QUIET) continue;
       r.looked = now;
+      if (r.judged === r.at && now - r.at < ABANDONED) continue; // the same report gets the same verdict: 14 looks at one report cost 14 runs
       const v = now - r.at >= ABANDONED ? { done: true, why: "Трое суток без движения." } : await d.judge?.(r).catch((e) => { log("judge", String(e)); return undefined; });
+      if (v) r.judged = r.at;
       if (v?.done) await closeTask(r, v.why || "Сделано.");
     }
     save();
@@ -1115,6 +1117,6 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { tell, offer, boot, poll, onUpdate, tickOnce, log, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

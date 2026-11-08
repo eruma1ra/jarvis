@@ -1469,3 +1469,30 @@ test("a lost Claude login is one alert, edited when the login is back", async ()
   expect(h.state.loggedOut).toBeUndefined();
   expect(h.tg.sent(topics.alerts).length).toBe(1);
 });
+
+test("a topic past 300k of context starts over from its last report", async () => {
+  const seen: string[] = [];
+  h = harness({ turn: async function* (t) {
+    seen.push(t);
+    yield { type: "assistant", message: { content: [], usage: { input_tokens: 1, cache_read_input_tokens: 350_000 } } };
+    yield result(`отчёт ${seen.length}`);
+  } });
+  await h.app.onUpdate(h.tg.text("первое", topic(topics.work)));
+  await h.settle();
+  expect(h.state.sessions[String(topics.work)].sessionId).toBeUndefined();
+  await h.app.onUpdate(h.tg.text("второе", topic(topics.work)));
+  await h.settle();
+  expect(h.q.started[1].resume).toBeUndefined();
+  expect(seen[1]).toContain("отчёт 1");
+  expect(seen[1]).toContain("второе");
+});
+
+test("a quiet task is judged once per report", async () => {
+  const now = Date.UTC(2026, 10, 7, 12), hour = 3_600_000;
+  let looks = 0;
+  h = harness({ state: { sessions: { "65": { key: "65", thread: 65, title: "T65", cwd: "/tmp", kind: "task", busy: false, at: now - 4 * hour } } },
+    judge: async () => { looks++; return { done: false, why: "" }; } } as any);
+  await h.app.cleanOnce(now);
+  await h.app.cleanOnce(now + 4 * hour);
+  expect(looks).toBe(1);
+});

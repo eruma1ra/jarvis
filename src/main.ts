@@ -376,19 +376,19 @@ async function run() {
   serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} } }, localToken());
   await app.boot();
   log("jarvis запущен");
-  setInterval(() => app.tickOnce().catch((e) => log("tick", String(e))), 120_000);
+  setInterval(() => app.tickOnce().catch((e) => app.log("tick", String(e))), 120_000);
   // Without a Claude login every background run fails: they wait until tickOnce sees the login back.
-  const alertsTick = () => app.loggedOut() ? undefined : app.alertsOnce().catch((e) => log("alerts", String(e)));
+  const alertsTick = () => app.loggedOut() ? undefined : app.alertsOnce().catch((e) => app.log("alerts", String(e)));
   setTimeout(alertsTick, 60_000);
   setInterval(alertsTick, 3_600_000);
   const ticketsTick = () => {
     if (app.loggedOut()) return;
-    app.papercutsOnce().catch((e) => log("papercuts", String(e)));
-    app.sweepOnce().catch((e) => log("sweep", String(e)));
-    app.reflectOnce().catch((e) => log("reflect", String(e)));
-    app.cleanOnce().catch((e) => log("clean", String(e)));
-    app.inboxOnce().catch((e) => log("inbox", String(e)));
-    return app.ticketsOnce().catch((e) => log("tickets", String(e)));
+    app.papercutsOnce().catch((e) => app.log("papercuts", String(e)));
+    app.sweepOnce().catch((e) => app.log("sweep", String(e)));
+    app.reflectOnce().catch((e) => app.log("reflect", String(e)));
+    app.cleanOnce().catch((e) => app.log("clean", String(e)));
+    app.inboxOnce().catch((e) => app.log("inbox", String(e)));
+    return app.ticketsOnce().catch((e) => app.log("tickets", String(e)));
   };
   setTimeout(ticketsTick, 90_000);
   setInterval(ticketsTick, 900_000);

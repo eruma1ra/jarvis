@@ -1,0 +1,11 @@
+#!/bin/zsh
+# Jarvis's own year-long Claude login. The Desktop app's login is not shared with it.
+set -e
+f=~/.config/jarvis/claude-token
+claude setup-token
+print -n "Скопируй токен выше (начинается с sk-ant-oat), вставь сюда и нажми Enter: "
+read -rs tok; print
+[[ $tok == sk-ant-oat* ]] || { print "Это не токен, ничего не записал."; exit 1; }
+umask 077
+print -rn -- "$tok" > $f
+print "Готово. Jarvis подхватит вход за пару минут."

@@ -14,7 +14,7 @@ import { parseGithub, parseMail, parseSlack, type Item } from "./inbox";
 import { TICKET_FIELDS, parseTickets } from "./jira";
 import { cloudId, cloudResult } from "./cloud";
 import { digest, judgePrompt, newGraph, parseFixes, parseVerdict, prompt as reflectPrompt, read as readTranscript, worthALook, type Fix } from "./reflect";
-import type { Rec } from "./sessions";
+import { LOGGED_OUT, type Rec } from "./sessions";
 import type { CronResult } from "./switch";
 import { telegram } from "./tg";
 
@@ -51,11 +51,25 @@ export function claudeBinary(): string {
   return "claude";
 }
 
+/**
+ * Jarvis's own year-long token from `claude setup-token` (bin/jarvis-login writes it). The Desktop app's login is not shared
+ * with the CLI, and the CLI's own login died on 2026-11-08 when a refresh ran on a blocked network: a token has no refresh.
+ */
+const CLAUDE_TOKEN = join(DIR, "claude-token");
+
 /** Sessions must not inherit a parent Claude's identity or sockets. */
 function env(cfg: Config) {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|ANTHROPIC)/.test(k)) out[k] = v;
-  return { ...out, PATH, ...(cfg.claudeConfigDir ? { CLAUDE_CONFIG_DIR: cfg.claudeConfigDir } : {}) };
+  const token = existsSync(CLAUDE_TOKEN) ? readFileSync(CLAUDE_TOKEN, "utf8").trim() : "";
+  return { ...out, PATH, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}), ...(cfg.claudeConfigDir ? { CLAUDE_CONFIG_DIR: cfg.claudeConfigDir } : {}) };
+}
+
+/** A one-word answer from Haiku: the only proof the login works (`claude auth status` trusts any token). Bad network = not yet. */
+async function signedIn(cfg: Config) {
+  const p = Bun.spawn([claudeBinary(), "-p", "--model", "claude-haiku-5-5", "Reply with one word: ok"], { cwd: HOME, stdout: "pipe", stderr: "pipe", env: env(cfg), timeout: 90_000 });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  return (await p.exited) === 0 && !!out.trim() && !LOGGED_OUT.test(out + err);
 }
 
 async function sh(cmd: string[]) {
@@ -369,7 +383,7 @@ async function run() {
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: () => signedIn(cfg), hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });

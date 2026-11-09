@@ -7,7 +7,7 @@ import { BROWSER, browserSites, grantable, guard, sealed, ticketWrites } from ".
 import type { Tg } from "./tg";
 
 export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[]; doneAt?: number; looked?: number; judged?: number; handoff?: string };
-type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; shown?: number; bg: number; ctx?: number };
+type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; shown?: number; bg: number; ctx?: number; login?: boolean };
 
 export type SessionDeps = {
   tg: Tg; cards: Cards; chat: () => number; query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | AsyncIterable<SDKMessage>;
@@ -18,6 +18,7 @@ export type SessionDeps = {
   door?: (rec: Rec) => { thread?: number; link?: string; at?: (msg: number) => string }; // where his decisions wait: one topic for all agents
   limit?: (info: any) => void; // what Claude says about the plan's limit
   autopilot?: () => boolean; // he is out: questions are not for him now
+  signedOut?: () => boolean; // Claude on this Mac lost its login
 };
 
 // Shells and browsers that run past the guard: a session uses Bash, where the guard, the hooks and the gh shim all stand.
@@ -27,6 +28,9 @@ const NO_TOOLS = ["mcp__plugin_desktop-commander_desktop-commander", "mcp__claud
 const MONTH = 30 * 24 * 3600; // ponytail: hook timeout must be a number; a month stands for "until pressed"
 const SHOW_AFTER = 30_000, SHOW_EVERY = 20_000; // a long turn gets one quiet line with what it does now
 const doing = (t: any) => String(t.input?.description ?? "").slice(0, 80) || String(t.name).split("__").pop()!;
+/** Claude Code's words for a lost login: every agent fails at once, and only he can log in again. */
+export const LOGGED_OUT = /OAuth session expired|Failed to authenticate|Not logged in|Please run \/login|OAuth access token is invalid/i;
+export const LOGIN = "🔑 Claude на Mac не в аккаунте, агенты стоят. Войди в терминале Mac: ~/.local/share/jarvis/bin/jarvis-login\nПотом напиши ещё раз.";
 const user = (text: string): SDKUserMessage => ({ type: "user", parent_tool_use_id: null, message: { role: "user", content: text } });
 const RUNNER = String.raw`(?:node|nodejs|bun|tsx|python3?|bash|sh|zsh|source)`;
 /** A script run from a file hides its calls from the guard, so its text is read too. A file only named or looked at is not run: a note about `gh pr merge` stops nobody. */
@@ -163,7 +167,8 @@ export function sessions(d: SessionDeps) {
     dropLine(l);
     if (!more) typing(rec, l, false);
     const text = m.subtype === "success" ? m.result : `Ошибка сессии: ${(m.errors ?? [m.subtype]).join("; ")}`;
-    if (text?.trim()) await say(rec, text);
+    if (text && LOGGED_OUT.test(text)) { d.log("session", rec.title, text); l.login = true; await say(rec, LOGIN); }
+    else if (text?.trim()) await say(rec, text);
     if (rec.closed) await d.tg.call("closeForumTopic", { chat_id: d.chat(), message_thread_id: rec.thread }).catch((e) => d.log("close", String(e)));
     clearTimeout(l.idle);
     // A topic that lives for days grew to 613k context, and every new message paid for all of it: past FRESH it starts over from its last report.
@@ -188,7 +193,7 @@ export function sessions(d: SessionDeps) {
         for await (const m of l.q as AsyncIterable<SDKMessage>) await handle(rec, l, m);
       } catch (e) {
         // No resend after a crash: retrying a broken session would loop forever and flood the topic.
-        if (!l.aborted) { failed = true; d.log("session", rec.title, String(e)); await say(rec, `Сессия упала: ${String(e).slice(0, 300)}\nНапиши ещё раз, когда починим.`); rec.busy = false; d.save(); }
+        if (!l.aborted) { failed = true; d.log("session", rec.title, String(e)); if (!l.login) await say(rec, d.signedOut?.() ? LOGIN : `Сессия упала: ${String(e).slice(0, 300)}\nНапиши ещё раз, когда починим.`); rec.busy = false; d.save(); }
       } finally {
         typing(rec, l, false);
         dropLine(l);

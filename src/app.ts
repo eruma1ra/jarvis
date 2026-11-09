@@ -11,7 +11,7 @@ import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
 import { SECTIONS, browse, jiraCard, jiraCount, jiraHome, jiraSection, jiraStatuses, jiraTickets, loneTicket, sectionOf, sweepRows, type Section, type Ticket } from "./jira";
 import type { Cloud } from "./cloud";
 import type { Fix } from "./reflect";
-import { sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
+import { LOGGED_OUT, LOGIN, sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
 
@@ -29,7 +29,7 @@ export const activeAlerts = (summary: string) =>
 export type AppDeps = {
   cfg: Required<Pick<Config, "ownerId" | "groupId" | "topics">> & Config; state: State; save: () => void; tg: Tg;
   query: SessionDeps["query"]; env: () => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
-  paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; hub: Hub;
+  paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; signedIn: () => Promise<boolean>; hub: Hub;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
   alerts?: () => Promise<string>; papercuts?: () => string[]; files?: string;
   said?: (sessionId: string) => string; // what a chat wrote itself in the last hours
@@ -48,7 +48,6 @@ const SWEEP = [9, 18]; // Jira sweep hours, Vladivostok
 const REFLECT = [8, 20]; // the look at the agents, Vladivostok: after the night, after the day
 const KEEP_DONE = 24 * 3_600_000, QUIET = 3 * 3_600_000, ABANDONED = 72 * 3_600_000; // a finished task stays a day to be read; a quiet one gets a look; nothing lies open for ever
 const SLEPT = 10 * 60_000; // the tick runs every 2 minutes: a gap this long means the Mac slept
-const LOGGED_OUT = /OAuth session expired|Failed to authenticate|Not logged in|Please run \/login/i;
 const NAP_OVER = 30 * 60_000; // awake this long without a gap: the sleep is over
 const LOOP = /^\/loop(?:@\w+)?\s+(?:stop|стоп|(\d+)\s*(m|min|м|мин|h|ч)\w*\s+([\s\S]+))$/i;
 const AWAY_ON = /^(?:away|включи away|режим away|уезжаю|я уехал|я уезжаю|за рулём|пиши в телегу)\.?$/i, AWAY_OFF = /^(?:выключи away|я вернулся|я дома|я за компом)\.?$/i;
@@ -85,14 +84,17 @@ export function createApp(d: AppDeps) {
     if (state.loggedOut || !LOGGED_OUT.test(a.map(String).join(" "))) return;
     state.loggedOut = { id: 0, at: Date.now() };
     save();
-    void tg.send(t.alerts, "🔑 Claude на Mac вышел из аккаунта: агенты не работают. Войди в терминале: claude auth login").then((m) => { if (state.loggedOut) state.loggedOut.id = m.message_id; save(); }, (e) => d.log("auth", String(e)));
+    void tg.send(t.alerts, LOGIN).then((m) => { if (state.loggedOut) state.loggedOut.id = m.message_id; save(); }, (e) => d.log("auth", String(e)));
   };
+  /** Whether Claude answers again; `claude auth status` says loggedIn for any token, valid or not, so this asks for a real answer. */
   async function loginBack() {
     const was = state.loggedOut;
-    if (!was || Date.now() - was.at < 10 * 60_000) return;
-    if (!/"loggedIn":\s*true/.test((await d.sh(["claude", "auth", "status"])).out)) return;
+    if (!was) return true;
+    if (!(await d.signedIn())) return false;
     state.loggedOut = undefined;
+    save();
     if (was.id) await tg.edit(was.id, `✅ Claude снова в аккаунте с ${clock()}. Агенты работают.`, []).catch((e) => d.log("auth", String(e)));
+    return true;
   }
   let chain: Promise<unknown> = Promise.resolve();
   let stopping = false; // /off is pressed: everything counts as off from this moment, the chain may still be busy
@@ -108,7 +110,7 @@ export function createApp(d: AppDeps) {
 
   const sessions = makeSessions({
     tg, cards, chat, query: d.query, recs: () => state.sessions, save, env: d.env, claudePath: d.claudePath,
-    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot,
+    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot, signedOut: () => !!state.loggedOut,
     door: (rec) => (rec.self ? { thread: rec.thread } : { thread: t.questions, ...(rec.thread ? { link: topicUrl(rec.thread) } : {}), at: (msg) => `${topicUrl(t.questions)}/${msg}` }),
   });
 
@@ -596,6 +598,7 @@ export function createApp(d: AppDeps) {
     const quoted = String(answered?.text ?? answered?.caption ?? "").slice(0, 1500);
     if (quoted) text = `[Он отвечает на это сообщение: «${quoted}»]\n\n${text}`; // a new session has no idea what he answers to
     hops.clear(); // his word ends a circle of agents
+    if (thread !== t.cloud && !(await loginBack())) return void (await tg.send(thread, LOGIN)); // one plain line, no session that can only crash
     if (thread === t.work) return sessions.send(coordinator(), WORK_WORDS[text.toLowerCase()] ?? text);
     if (thread === undefined) return sessions.send(chatDesk(), text);
     const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);

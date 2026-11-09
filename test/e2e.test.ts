@@ -1453,20 +1453,43 @@ test("a sleep is one message: wakes edit it, the battery is named, a long awake 
   expect(h.tg.sent(topics.alerts).length).toBe(1);
 });
 
-test("a lost Claude login is one alert, edited when the login is back", async () => {
+test("a lost Claude login is one alert, edited when Claude answers again", async () => {
   let inn = false;
-  h = harness({ sh: async (c) => ({ code: 0, out: c[0] === "claude" ? `{"loggedIn": ${inn}}` : "[]" }) });
+  h = harness({ signedIn: async () => inn });
   h.app.log("tickets", "Error: Failed to authenticate: OAuth session expired and could not be refreshed");
   h.app.log("inbox", "Error: Failed to authenticate: OAuth session expired and could not be refreshed");
   await new Promise((r) => setTimeout(r, 20));
   expect(h.tg.sent(topics.alerts).length).toBe(1);
-  expect(h.tg.sent(topics.alerts)[0]).toContain("claude auth login");
-  h.state.loggedOut.at = Date.now() - 11 * 60_000;
+  expect(h.tg.sent(topics.alerts)[0]).toContain("jarvis-login");
   await h.app.tickOnce();
   expect(h.state.loggedOut).toBeDefined();
   inn = true;
   await h.app.tickOnce();
   expect(h.state.loggedOut).toBeUndefined();
+  expect(h.tg.sent(topics.alerts).length).toBe(1);
+});
+
+test("logged out, his message gets one plain line and starts nothing; logged in again, it runs", async () => {
+  let inn = false;
+  h = harness({ signedIn: async () => inn, state: { loggedOut: { id: 0, at: Date.now() } } });
+  await h.app.onUpdate(h.tg.text("кодекс ты работаешь?", topic(topics.pr)));
+  await h.settle();
+  expect(h.q.started.length).toBe(0);
+  expect(h.tg.sent(topics.pr).at(-1)).toContain("jarvis-login");
+  inn = true;
+  await h.app.onUpdate(h.tg.text("а теперь?", topic(topics.pr)));
+  await h.settle();
+  expect(h.q.started.length).toBe(1);
+  expect(h.state.loggedOut).toBeUndefined();
+});
+
+test("a session that fails on the login says the plain line once, never the raw error", async () => {
+  h = harness({ turn: async function* () { yield result("Failed to authenticate: OAuth session expired and could not be refreshed"); throw new Error("Claude Code process exited with code 1"); } });
+  await h.app.onUpdate(h.tg.text("привет", topic(topics.pr)));
+  await h.settle();
+  const said = h.tg.sent(topics.pr);
+  expect(said.filter((x: string) => x.includes("jarvis-login")).length).toBe(1);
+  expect(said.some((x: string) => x.includes("OAuth") || x.includes("Сессия упала"))).toBe(false);
   expect(h.tg.sent(topics.alerts).length).toBe(1);
 });
 

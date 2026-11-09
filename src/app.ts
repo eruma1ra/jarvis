@@ -1013,7 +1013,7 @@ export function createApp(d: AppDeps) {
       const pr = r.pr ? read.get(r.pr) : undefined;
       if (pr && pr.state !== "OPEN") { await closeTask(r, pr.state === "MERGED" ? "PR влит." : "PR закрыт."); continue; }
       r.at ??= now;
-      if (r.pr || now - r.at < QUIET || now - (r.looked ?? 0) < QUIET) continue;
+      if (r.pr || now - r.at < QUIET || (now - (r.looked ?? 0) < QUIET && now - r.at < ABANDONED)) continue; // an abandoned one goes without waiting for its next look
       r.looked = now;
       if (r.judged === r.at && now - r.at < ABANDONED) continue; // the same report gets the same verdict: 14 looks at one report cost 14 runs
       const v = now - r.at >= ABANDONED ? { done: true, why: "Сутки без движения." } : await d.judge?.(r).catch((e) => { log("judge", String(e)); return undefined; });

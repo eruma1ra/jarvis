@@ -31,7 +31,7 @@ export type AppDeps = {
   query: SessionDeps["query"]; env: () => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
   paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; signedIn: (useSpare: boolean) => Promise<boolean>; spare: (on: boolean) => boolean; hub: Hub;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
-  alerts?: () => Promise<string>; papercuts?: () => string[]; files?: string;
+  alerts?: () => Promise<string>; papercuts?: () => string[]; forget?: (sessionId: string) => void; files?: string;
   said?: (sessionId: string) => string; // what a chat wrote itself in the last hours
   inbox?: () => Promise<Item[]>; jiraComments?: (keys: string[]) => Promise<Item[]>;
   booted?: string; exit?: () => void; // the commit this process runs, and how it leaves so that KeepAlive starts the new code
@@ -46,7 +46,7 @@ export type AppDeps = {
 const CODEX_MARK = "cache/jarvis-codex/out"; // the -o path in the command line of every Codex worker
 const SWEEP = [9, 18]; // Jira sweep hours, Vladivostok
 const REFLECT = [8, 20]; // the look at the agents, Vladivostok: after the night, after the day
-const KEEP_DONE = 24 * 3_600_000, QUIET = 3 * 3_600_000, ABANDONED = 72 * 3_600_000; // a finished task stays a day to be read; a quiet one gets a look; nothing lies open for ever
+const QUIET = 3 * 3_600_000, ABANDONED = 24 * 3_600_000; // his word 11-09: a finished task goes at once, topic, record and transcript; a quiet one gets a look; a day untouched is over
 const SLEPT = 10 * 60_000; // the tick runs every 2 minutes: a gap this long means the Mac slept
 const NAP_OVER = 30 * 60_000;
 const SPARE_LOOK = 30 * 60_000; // on the spare token: how often to try the main login again
@@ -424,7 +424,8 @@ export function createApp(d: AppDeps) {
     save();
     if (fresh.length) {
       if (state.inboxPing) await tg.call("deleteMessage", { chat_id: chat(), message_id: state.inboxPing }).catch(() => {});
-      state.inboxPing = (await tg.send(t.inbox, `📥 Новое: ${fresh.length}`)).message_id;
+      const line = (x: Item) => `▫️ ${x.who} · ${x.where}${x.title ? `: ${x.title.slice(0, 80)}` : ""}`; // who and where, never their text
+      state.inboxPing = (await tg.send(t.inbox, `📥 Новое: ${fresh.length}\n${fresh.slice(0, 5).map(line).join("\n")}`)).message_id;
       save();
     }
     await liveInbox();
@@ -1001,9 +1002,8 @@ export function createApp(d: AppDeps) {
     if (isOff()) return;
     const tasks = Object.values(state.sessions).filter((r) => r.kind === "task" && r.thread);
     for (const r of tasks.filter((x) => x.closed)) {
-      r.doneAt ??= now;
-      if (now - r.doneAt < KEEP_DONE) continue;
       await tg.call("deleteForumTopic", { chat_id: chat(), message_thread_id: r.thread }).catch((e) => log("delete topic", String(e)));
+      if (r.sessionId) d.forget?.(r.sessionId); // the history goes with the topic
       delete state.sessions[r.key];
     }
     const open = tasks.filter((x) => !x.closed && !x.busy && !cards.waits(x.thread));
@@ -1016,7 +1016,7 @@ export function createApp(d: AppDeps) {
       if (r.pr || now - r.at < QUIET || now - (r.looked ?? 0) < QUIET) continue;
       r.looked = now;
       if (r.judged === r.at && now - r.at < ABANDONED) continue; // the same report gets the same verdict: 14 looks at one report cost 14 runs
-      const v = now - r.at >= ABANDONED ? { done: true, why: "Трое суток без движения." } : await d.judge?.(r).catch((e) => { log("judge", String(e)); return undefined; });
+      const v = now - r.at >= ABANDONED ? { done: true, why: "Сутки без движения." } : await d.judge?.(r).catch((e) => { log("judge", String(e)); return undefined; });
       if (v) r.judged = r.at;
       if (v?.done) await closeTask(r, v.why || "Сделано.");
     }

@@ -89,7 +89,7 @@ export function fakeQuery(turn: (text: string, options: any) => AsyncGenerator<a
 
 export const result = (text: string) => ({ type: "result", subtype: "success", result: text });
 
-export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; signedIn?: AppDeps["signedIn"]; spare?: AppDeps["spare"]; state?: any; alerts?: AppDeps["alerts"]; tickets?: AppDeps["tickets"]; papercuts?: AppDeps["papercuts"]; said?: AppDeps["said"]; exit?: AppDeps["exit"]; booted?: string } = {}) {
+export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; signedIn?: AppDeps["signedIn"]; spare?: AppDeps["spare"]; forget?: AppDeps["forget"]; state?: any; alerts?: AppDeps["alerts"]; tickets?: AppDeps["tickets"]; papercuts?: AppDeps["papercuts"]; said?: AppDeps["said"]; exit?: AppDeps["exit"]; booted?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "jarvis-"));
   mkdirSync(join(dir, "Job/neuronet"), { recursive: true });
   mkdirSync(join(dir, "brief"));
@@ -110,7 +110,7 @@ export function harness(o: { turn?: (text: string, options: any) => any; prs?: a
   const app = createApp({
     cfg: { ownerId: OWNER, groupId: GROUP, topics }, state, save() {}, tg, query: q.query as any, env: () => ({}), briefDir: join(dir, "brief"),
     jobDir: join(dir, "Job"), idleMs: 60_000, paperclip: pc.base, log() {}, ...((o as any).files ? { files: (o as any).files } : {}), ...((o as any).hear ? { hear: (o as any).hear } : {}), ...((o as any).inbox ? { inbox: (o as any).inbox } : {}), ...((o as any).jiraComments ? { jiraComments: (o as any).jiraComments } : {}),
-    sh, signedIn: o.signedIn ?? (async () => true), spare: o.spare ?? (() => false), hub: shHub(sh, () => o.prs ?? []),
+    sh, signedIn: o.signedIn ?? (async () => true), spare: o.spare ?? (() => false), forget: o.forget, hub: shHub(sh, () => o.prs ?? []),
     crons: o.crons ?? (async (on, ids) => { cronCalls.push({ on, ids }); return { aaaaaaaa: { was: true, ok: true } }; }),
     away: { get: () => away, set: (v) => { away = v; } }, ...(o.alerts ? { alerts: o.alerts } : {}), ...((o as any).reflect ? { reflect: (o as any).reflect } : {}), ...((o as any).judge ? { judge: (o as any).judge } : {}), ...((o as any).cloud ? { cloud: (o as any).cloud } : {}), ...(o.tickets ? { tickets: o.tickets } : {}), ...(o.papercuts ? { papercuts: o.papercuts } : {}), ...(o.said ? { said: o.said } : {}), ...(o.exit ? { exit: o.exit } : {}), ...(o.booted ? { booted: o.booted } : {}),
   });

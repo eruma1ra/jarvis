@@ -75,6 +75,13 @@ async function signedIn(cfg: Config, useSpare: boolean) {
   return (await p.exited) === 0 && !!out.trim() && !LOGGED_OUT.test(out + err);
 }
 
+/** A finished task's transcript and its subagents go with its topic: nothing of it stays on the Mac. */
+function forget(sessionId: string) {
+  if (!/^[\w-]+$/.test(sessionId)) return;
+  const root = join(HOME, ".claude/projects");
+  for (const dir of readdirSync(root)) for (const p of [join(root, dir, `${sessionId}.jsonl`), join(root, dir, sessionId)]) if (existsSync(p)) rmSync(p, { recursive: true, force: true });
+}
+
 async function sh(cmd: string[]) {
   const bin = cmd[0] === "claude" ? [claudeBinary(), ...cmd.slice(1)] : cmd;
   const p = Bun.spawn(bin, { stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH } });
@@ -387,7 +394,7 @@ async function run() {
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), forget, spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });

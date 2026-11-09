@@ -1321,15 +1321,16 @@ test("what he wrote while a session worked survives a restart and reaches it on 
   expect(h.state.sessions["3"].queue).toEqual([]);
 });
 
-test("a finished task leaves by itself: a line in Работа, closed now, gone a day later; fixed topics are never touched", async () => {
+test("a finished task leaves by itself: a line in Работа, then the topic and its transcript go; fixed topics are never touched", async () => {
   const day = 24 * 3_600_000, hour = 3_600_000, now = Date.UTC(2026, 10, 7, 12);
   const pr = { url: "https://github.com/xsolla/x/pull/1", head: "a", prState: "MERGED" };
+  const forgotten: string[] = [];
   const task = (key: string, o: any) => ({ key, thread: Number(key), title: `T${key}`, cwd: "/tmp", kind: "task", busy: false, ...o });
   h = harness({
-    prs: [pr], sh: async (c) => ({ code: c.includes("checks") ? 1 : 0, out: "[]" }),
+    forget: (id: string) => forgotten.push(id), prs: [pr], sh: async (c) => ({ code: c.includes("checks") ? 1 : 0, out: "[]" }),
     state: { sessions: {
       "61": task("61", { closed: true, doneAt: now - day - 1 }), "62": task("62", { closed: true, doneAt: now - hour }), "63": task("63", { pr: pr.url, at: now }),
-      "64": task("64", { sessionId: "s", at: now - 4 * hour }), "65": task("65", { sessionId: "w", at: now - 4 * hour }), "66": task("66", { at: now - 80 * hour }), "67": task("67", { at: now - hour }),
+      "64": task("64", { sessionId: "s", at: now - 4 * hour }), "65": task("65", { sessionId: "w", at: now - 4 * hour }), "66": task("66", { sessionId: "old", at: now - 25 * hour }), "67": task("67", { at: now - hour }),
       "2": { key: "2", thread: 2, title: "Работа", cwd: "/tmp", kind: "coordinator", busy: false, at: now - 90 * hour },
     } },
     judge: async (r: any) => (r.key === "64" ? { done: true, why: "Отчёт сдан." } : { done: false, why: "" }),
@@ -1337,7 +1338,7 @@ test("a finished task leaves by itself: a line in Работа, closed now, gone
   await h.app.cleanOnce(now);
   const deleted = h.tg.calls.filter((c) => c.method === "deleteForumTopic").map((c) => c.p.message_thread_id);
   const closed = h.tg.calls.filter((c) => c.method === "closeForumTopic").map((c) => c.p.message_thread_id);
-  expect(deleted).toEqual([61]);
+  expect(deleted.sort()).toEqual([61, 62]);
   expect(h.state.sessions["61"]).toBeUndefined();
   expect(closed.sort()).toEqual([63, 64, 66]);
   expect(h.tg.sent(topics.work).join("\n")).toContain("T63: PR влит.");
@@ -1345,12 +1346,16 @@ test("a finished task leaves by itself: a line in Работа, closed now, gone
   expect(h.state.sessions["65"].closed).toBeFalsy();
   expect(h.state.sessions["67"].closed).toBeFalsy();
   expect(h.state.sessions["2"].closed).toBeFalsy();
-  await h.app.cleanOnce(now + 60_000); // a task that waits for him is not asked about again at once
-  expect(h.state.sessions["65"].looked).toBe(now);
-  await h.app.onUpdate(h.tg.text("ещё", topic(64))); // he came back: it stays
+  await h.app.onUpdate(h.tg.text("ещё", topic(64))); // he came back before the cleaner: it stays
   await h.settle();
   expect(h.state.sessions["64"].doneAt).toBeUndefined();
   expect(h.tg.calls.some((c) => c.method === "reopenForumTopic" && c.p.message_thread_id === 64)).toBe(true);
+  await h.app.cleanOnce(now + 60_000); // the next pass takes the closed ones; a task that waits for him is not asked about again at once
+  expect(h.state.sessions["65"].looked).toBe(now);
+  expect(h.state.sessions["63"]).toBeUndefined();
+  expect(h.state.sessions["66"]).toBeUndefined();
+  expect(h.state.sessions["64"]).toBeDefined();
+  expect(forgotten).toContain("old");
 });
 
 test("finish_task leaves its line in Работа and a date for the cleaner", async () => {

@@ -596,7 +596,7 @@ export function createApp(d: AppDeps) {
     ears = got;
     const heard = await got;
     if (!heard) return void (await tg.send(thread, "Не разобрал голосовое. Запиши ещё раз или напиши текстом."));
-    void tg.send(thread, `🎙 ${short(heard, 300)}`, undefined, { quiet: true }).catch(() => {});
+    void tg.send(thread, `🎙 ${heard}`, undefined, { quiet: true }) // the whole text: send splits past Telegram's limit.catch(() => {});
     return { ...m, text: [m.caption, heard].filter(Boolean).join("\n"), heard: true };
   }
 

@@ -1034,13 +1034,17 @@ test("a voice note reaches the agent as his words, he sees what was heard, words
   expect(said[0]).toContain("проверь пул реквест");
   expect(said[0]).toContain("Голосовое");
   expect(h.tg.sent(topics.work).some((s) => s.startsWith("🎙 проверь"))).toBe(true);
+  heard = "длинная мысль ".repeat(60).trim() + " конец"; // past the old 300-character cut
+  await h.app.onUpdate(h.tg.text("", voice));
+  await h.settle();
+  expect(h.tg.sent(topics.work).some((s) => s.startsWith("🎙 длинная") && s.endsWith("конец"))).toBe(true);
   heard = "";
   await h.app.onUpdate(h.tg.text("", voice));
   expect(h.tg.sent(topics.work).at(-1)).toContain("Не разобрал");
   heard = "уезжаю";
   await h.app.onUpdate(h.tg.text("", voice));
   expect(h.tg.sent(topics.work).at(-1)).toContain("Away включён");
-  expect(said.length).toBe(1);
+  expect(said.length).toBe(2); // the two heard notes; an empty one and a word go to no agent
 });
 
 test("the bus: a running agent hears at once, a sleeping one waits for his press, and a circle of agents stops", async () => {

@@ -1469,6 +1469,30 @@ test("a lost Claude login is one alert, edited when Claude answers again", async
   expect(h.tg.sent(topics.alerts).length).toBe(1);
 });
 
+test("a lost main login moves to the spare token: agents keep working, one note, the main login is tried again", async () => {
+  let main = false, onSpare = false;
+  h = harness({ signedIn: async (useSpare) => (useSpare ? true : main), spare: (on) => (onSpare = on) });
+  h.app.log("inbox", "Error: Failed to authenticate: OAuth session expired and could not be refreshed");
+  h.app.log("tickets", "Error: Failed to authenticate: OAuth session expired and could not be refreshed");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(onSpare).toBe(true);
+  expect(h.state.loggedOut).toBeUndefined();
+  expect(h.tg.sent(topics.alerts).length).toBe(1);
+  expect(h.tg.sent(topics.alerts)[0]).toContain("claude auth login");
+  await h.app.onUpdate(h.tg.text("работаешь?", topic(topics.pr)));
+  await h.settle();
+  expect(h.q.started.length).toBe(1);
+  h.state.backup.at = h.state.backup.tried = Date.now() - 31 * 60_000;
+  await h.app.tickOnce();
+  expect(h.state.backup).toBeDefined();
+  main = true;
+  h.state.backup.tried = Date.now() - 31 * 60_000;
+  await h.app.tickOnce();
+  expect(h.state.backup).toBeUndefined();
+  expect(onSpare).toBe(false);
+  expect(h.tg.sent(topics.alerts).length).toBe(1);
+});
+
 test("logged out, his message gets one plain line and starts nothing; logged in again, it runs", async () => {
   let inn = false;
   h = harness({ signedIn: async () => inn, state: { loggedOut: { id: 0, at: Date.now() } } });

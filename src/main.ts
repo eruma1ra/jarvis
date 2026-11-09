@@ -52,22 +52,25 @@ export function claudeBinary(): string {
 }
 
 /**
- * Jarvis's own year-long token from `claude setup-token` (bin/jarvis-login writes it). The Desktop app's login is not shared
- * with the CLI, and the CLI's own login died on 2026-11-08 when a refresh ran on a blocked network: a token has no refresh.
+ * The spare login: a year-long token from `claude setup-token` (bin/jarvis-login writes it), with no refresh to die on a blocked
+ * network as the CLI login did on 2026-11-08. It is the spare, not the main: a token sees no claude.ai connectors (Slack),
+ * so Jarvis runs on the CLI login and moves to the token only while that login is lost (`state.backup`).
  */
 const CLAUDE_TOKEN = join(DIR, "claude-token");
+let onSpare = false;
+const spare = () => (existsSync(CLAUDE_TOKEN) ? readFileSync(CLAUDE_TOKEN, "utf8").trim() : "");
 
 /** Sessions must not inherit a parent Claude's identity or sockets. */
-function env(cfg: Config) {
+function env(cfg: Config, useSpare = onSpare) {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|ANTHROPIC)/.test(k)) out[k] = v;
-  const token = existsSync(CLAUDE_TOKEN) ? readFileSync(CLAUDE_TOKEN, "utf8").trim() : "";
+  const token = useSpare ? spare() : "";
   return { ...out, PATH, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}), ...(cfg.claudeConfigDir ? { CLAUDE_CONFIG_DIR: cfg.claudeConfigDir } : {}) };
 }
 
 /** A one-word answer from Haiku: the only proof the login works (`claude auth status` trusts any token). Bad network = not yet. */
-async function signedIn(cfg: Config) {
-  const p = Bun.spawn([claudeBinary(), "-p", "--model", "claude-haiku-5-5", "Reply with one word: ok"], { cwd: HOME, stdout: "pipe", stderr: "pipe", env: env(cfg), timeout: 90_000 });
+async function signedIn(cfg: Config, useSpare: boolean) {
+  const p = Bun.spawn([claudeBinary(), "-p", "--model", "claude-haiku-5-5", "Reply with one word: ok"], { cwd: HOME, stdout: "pipe", stderr: "pipe", env: env(cfg, useSpare), timeout: 90_000 });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   return (await p.exited) === 0 && !!out.trim() && !LOGGED_OUT.test(out + err);
 }
@@ -377,13 +380,14 @@ async function run() {
   const cfg = read<Config>("config.json", {});
   if (!cfg.ownerId || !cfg.groupId || !cfg.topics) throw new Error("Нет ownerId, groupId или тем: сначала `setup`. Без них служба не стартует.");
   const state = { ...newState(), ...read<Partial<State>>("state.json", {}) };
+  onSpare = !!state.backup;
   const flag = join(DIR, "away");
   const tg = telegram(token(), () => cfg.groupId!);
   const booted = Bun.spawnSync(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.toString().trim();
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: () => signedIn(cfg), hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });

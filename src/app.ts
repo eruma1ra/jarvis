@@ -18,7 +18,7 @@ import type { Tg } from "./tg";
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboards?: Record<string, string> };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -29,7 +29,7 @@ export const activeAlerts = (summary: string) =>
 export type AppDeps = {
   cfg: Required<Pick<Config, "ownerId" | "groupId" | "topics">> & Config; state: State; save: () => void; tg: Tg;
   query: SessionDeps["query"]; env: () => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
-  paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; signedIn: () => Promise<boolean>; hub: Hub;
+  paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; signedIn: (useSpare: boolean) => Promise<boolean>; spare: (on: boolean) => boolean; hub: Hub;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
   alerts?: () => Promise<string>; papercuts?: () => string[]; files?: string;
   said?: (sessionId: string) => string; // what a chat wrote itself in the last hours
@@ -48,7 +48,9 @@ const SWEEP = [9, 18]; // Jira sweep hours, Vladivostok
 const REFLECT = [8, 20]; // the look at the agents, Vladivostok: after the night, after the day
 const KEEP_DONE = 24 * 3_600_000, QUIET = 3 * 3_600_000, ABANDONED = 72 * 3_600_000; // a finished task stays a day to be read; a quiet one gets a look; nothing lies open for ever
 const SLEPT = 10 * 60_000; // the tick runs every 2 minutes: a gap this long means the Mac slept
-const NAP_OVER = 30 * 60_000; // awake this long without a gap: the sleep is over
+const NAP_OVER = 30 * 60_000;
+const SPARE_LOOK = 30 * 60_000; // on the spare token: how often to try the main login again
+const SPARE = "🔑 Основной вход Claude на Mac пропал. Jarvis работает на запасном токене, агенты не стоят. Не читается только Slack во Входящих. Вернуть: в терминале Mac claude auth login"; // awake this long without a gap: the sleep is over
 const LOOP = /^\/loop(?:@\w+)?\s+(?:stop|стоп|(\d+)\s*(m|min|м|мин|h|ч)\w*\s+([\s\S]+))$/i;
 const AWAY_ON = /^(?:away|включи away|режим away|уезжаю|я уехал|я уезжаю|за рулём|пиши в телегу)\.?$/i, AWAY_OFF = /^(?:выключи away|я вернулся|я дома|я за компом)\.?$/i;
 const TG_NOTE = "Ответ пойдёт в Telegram: коротко, без кода, секретов и персональных данных, только статусы и ссылки.";
@@ -82,20 +84,36 @@ export function createApp(d: AppDeps) {
   const log = (...a: unknown[]) => {
     d.log(...a);
     if (state.loggedOut || !LOGGED_OUT.test(a.map(String).join(" "))) return;
+    if (state.backup && Date.now() - state.backup.at < SPARE_LOOK / 6) return; // a run started on the main login just before the move
+    if (!state.backup && d.spare(true)) { // the main login is lost: the spare token carries the work, only Slack waits for him
+      state.backup = { id: 0, at: Date.now() };
+      save();
+      void tg.send(t.alerts, SPARE).then((m) => { if (state.backup) state.backup.id = m.message_id; save(); }, (e) => d.log("auth", String(e)));
+      return;
+    }
     state.loggedOut = { id: 0, at: Date.now() };
     save();
     void tg.send(t.alerts, LOGIN).then((m) => { if (state.loggedOut) state.loggedOut.id = m.message_id; save(); }, (e) => d.log("auth", String(e)));
   };
   /** Whether Claude answers again; `claude auth status` says loggedIn for any token, valid or not, so this asks for a real answer. */
   async function loginBack() {
-    const was = state.loggedOut;
-    if (!was) return true;
-    if (!(await d.signedIn())) return false;
-    state.loggedOut = undefined;
+    const b = state.backup, was = state.loggedOut, now = Date.now();
+    if (!was && (!b || now - (b.tried ?? b.at) < SPARE_LOOK)) return true;
+    if (b) b.tried = now;
+    if (await d.signedIn(false)) { // the main login works: connectors and all
+      if (b) {
+        state.backup = undefined; d.spare(false);
+        if (b.id) await tg.edit(b.id, `✅ Основной вход Claude вернулся в ${clock()}. Slack во Входящих снова читается.`, []).catch((e) => d.log("auth", String(e)));
+      }
+    } else if (!was || !(state.backup && d.spare(true) && (await d.signedIn(true)))) { save(); return !was; }
+    if (was) {
+      state.loggedOut = undefined;
+      if (was.id) await tg.edit(was.id, `✅ Claude снова в аккаунте с ${clock()}. Агенты работают.`, []).catch((e) => d.log("auth", String(e)));
+    }
     save();
-    if (was.id) await tg.edit(was.id, `✅ Claude снова в аккаунте с ${clock()}. Агенты работают.`, []).catch((e) => d.log("auth", String(e)));
     return true;
   }
+
   let chain: Promise<unknown> = Promise.resolve();
   let stopping = false; // /off is pressed: everything counts as off from this moment, the chain may still be busy
   const isOff = () => !!state.off || stopping;

@@ -576,7 +576,7 @@ export function createApp(d: AppDeps) {
     if (cmd === "on") return void run(() => on(switchDeps(thread)));
     if (cmd === "status") { const p = await panel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "prs") { const b = await listBoard().catch(() => null); boardHeld = 0; return void (await (b ? bring("board", t.pr, thread, b) : tg.send(thread, "Paperclip не отвечает."))); }
-    if (cmd === "reviewall") { const r = await reviewsAll(d.paperclip).catch(() => null); return void (await tg.send(thread, r?.ok ? "🔁 Ревью запущено на всех PR" : "Ревью не запустилось.")); }
+    if (cmd === "reviewall") { const r = await reviewsAll(d.paperclip).catch(() => null); return void (await tg.send(thread, r?.ok ? "🔁 Ревью запущено: где нет чистого ревью. Одобренные и те, что вольются сами, пропущены." : "Ревью не запустилось.")); }
     if (cmd === "jira") return openJira(thread);
     if (cmd === "auto") { state.autopilot = !state.autopilot; save(); return void (await tg.send(thread, state.autopilot ? "🛫 Автопилот включён: агенты решают сами." : "🛫 Автопилот выключен.")); }
     if (cmd === "agents") { agentsHeld = 0; return void (await bring("agents", t.agents, thread, await agentsPanel())); }
@@ -871,7 +871,7 @@ export function createApp(d: AppDeps) {
       if (what === "auto") { state.autopilot = !state.autopilot; save(); void toast(state.autopilot ? "🛫 Автопилот включён" : "🛫 Автопилот выключен"); return repanel(); }
       if (isOff() && what !== "unland") return void (await toast("Выключено. Сначала включи."));
       if (what === "clip") return safely(async () => { await post(d.paperclip, "/conveyor/power", { on: ref === "on" }); await toast(ref === "on" ? "▶️ Paperclip включён" : "⏸ Paperclip на паузе"); await repanel(); });
-      if (what === "reviewall") { const r = await reviewsAll(d.paperclip); return void (await toast(r.ok ? "🔁 Ревью запущено на всех PR" : `Не запустилось: ${r.status}`)); }
+      if (what === "reviewall") { const r = await reviewsAll(d.paperclip); return void (await toast(r.ok ? "🔁 Ревью запущено: где нет чистого ревью. Одобренные и те, что вольются сами, пропущены." : `Не запустилось: ${r.status}`)); }
       void toast("⏳ Делаю");
       return safely(async () => {
         const shown = draw("⏳ Делаю"); // a review or a landing can take seconds: the card says so at once

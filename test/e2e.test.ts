@@ -1637,7 +1637,8 @@ test("Входящие ping only what he did not answer in five minutes; an answ
   const now = Date.now() / 1000;
   const item = (id: string, o: any = {}) => ({ id, source: "slack", who: "Аня", where: "DM", url: "https://x", ...o });
   let read: any[] = [item("slack-new", { at: now - 60 })];
-  h = harness({ inbox: async () => read, state: { inboxSeen: [] } } as any);
+  const asked: unknown[] = [];
+  h = harness({ inbox: async (mail?: boolean) => { asked.push(mail); return read; }, state: { inboxSeen: [] } } as any);
   await h.app.inboxOnce();
   expect(h.tg.sent(topics.inbox).filter((x) => x.includes("Новое")).length).toBe(0); // a minute old: he may still answer
   expect(h.state.inboxList).toEqual([]);
@@ -1649,4 +1650,10 @@ test("Входящие ping only what he did not answer in five minutes; an answ
   await h.app.inboxOnce();
   expect(h.state.inboxList).toEqual([]); // he answered later: the item goes by itself
   expect(h.tg.sent(topics.inbox).filter((x) => x.includes("Новое")).length).toBe(1);
+  read = [{ id: "mail-1", source: "mail", who: "Neuronet", where: "почта", url: "https://x" }];
+  await h.app.inboxOnce();
+  read = [];
+  await h.app.inboxOnce(false); // the 5-minute read skips the mail: a letter already in the list stays
+  expect(asked.slice(-2)).toEqual([true, false]);
+  expect(h.state.inboxList!.map((x: any) => x.id)).toEqual(["mail-1"]);
 });

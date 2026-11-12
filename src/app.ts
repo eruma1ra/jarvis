@@ -34,7 +34,7 @@ export type AppDeps = {
   alerts?: () => Promise<string>; papercuts?: () => string[]; forget?: (sessionId: string) => void; files?: string;
   said?: (sessionId: string) => string;
   chat?: (sessionId: string) => { user: string; answer: string; model: string; at: number; waits: string } | undefined; // the end of a chat, words only // what a chat wrote itself in the last hours
-  inbox?: () => Promise<Item[]>; jiraComments?: (keys: string[]) => Promise<Item[]>;
+  inbox?: (mail?: boolean) => Promise<Item[]>; jiraComments?: (keys: string[]) => Promise<Item[]>;
   booted?: string; exit?: () => void; // the commit this process runs, and how it leaves so that KeepAlive starts the new code
   tickets?: () => Promise<Ticket[]>;
   reflect?: (recs: Rec[], since: number) => Promise<Fix[]>; // twice a day: how the agents worked, and what to change
@@ -460,7 +460,7 @@ export function createApp(d: AppDeps) {
   /** New items join the list; one short line says so, and the line before it goes, so the topic does not fill up. The first read only remembers. */
   /** His word 11-12: no ping each time someone writes, only when he has not answered. A message younger than INBOX_WAIT is left
    *  for the next read; one he answered meanwhile never reaches the topic and leaves the list.
-   *  ponytail: the read runs every 15 min, so a ping comes 5 to 20 min after the message; a shorter read interval if that is too slow. */
+   *  The read runs every 5 min (main.ts), so a ping comes 5 to 10 min after the message. */
   async function addInbox(read: Item[], now = Date.now() / 1000) {
     if (!t.inbox) return;
     const first = !state.inboxSeen;
@@ -1146,10 +1146,10 @@ export function createApp(d: AppDeps) {
     save();
   }
 
-  /** Every 15 min: what people want from him. Only cards: nothing starts until he presses. */
-  async function inboxOnce() {
+  /** Every 5 min: what people want from him. Only cards: nothing starts until he presses. `mail` false skips the Neuronet mail. */
+  async function inboxOnce(mail = true) {
     if (isOff() || !d.inbox) return;
-    await addInbox(await d.inbox());
+    await addInbox(await d.inbox(mail));
   }
 
   /** Every 15 min: the list in the Jira topic, and a card with a start button for each new ticket. Nothing starts until he presses.

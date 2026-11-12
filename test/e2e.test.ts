@@ -232,7 +232,7 @@ test("list buttons: restart from the list, 🚀 on an unready PR waits instead o
   await h.app.onUpdate(h.tg.press("u:land:xsolla/neuronet#1"));
   await h.app.onUpdate(h.tg.press("u:refresh"));
   await h.settle();
-  expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/1"]}`]);
+  expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/1"],"force":true}`]);
   expect(h.shCalls.filter((c) => !c.includes("checks") && !c.includes("labels,files"))).toEqual([]);
   const cards = h.tg.calls.filter((c) => c.method === "editMessageText").map((c) => c.p.text as string).join("\n");
   expect(cards).toContain("→ <b>🔁 Ревью запущено");
@@ -507,7 +507,7 @@ test("a card button runs the review", async () => {
   h = harness();
   await h.app.onUpdate(h.tg.press("pr:review:xsolla/neuronet#12"));
   await h.settle();
-  expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/12"]}`]);
+  expect(h.pc.hits).toEqual([`/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/12"],"force":true}`]);
 });
 
 test("telegram client: splits long text, waits out a 429, keeps the token out of errors", async () => {
@@ -579,7 +579,7 @@ test("/review: all PRs, one PR, a bad reference, and nothing while off", async (
   await h.app.onUpdate(h.tg.text("/review@elimir_jarvis_bot xsolla/mini-apps#7"));
   await h.app.onUpdate(h.tg.text("/review абв"));
   await h.settle();
-  expect(h.pc.hits).toEqual(["/reviews/run {}", `/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/12"]}`, `/reviews/one {"urls":["https://github.com/xsolla/mini-apps/pull/7"]}`]);
+  expect(h.pc.hits).toEqual(["/reviews/run {}", `/reviews/one {"urls":["https://github.com/xsolla/neuronet/pull/12"],"force":true}`, `/reviews/one {"urls":["https://github.com/xsolla/mini-apps/pull/7"],"force":true}`]);
   expect(h.tg.sent(undefined).at(-1)).toContain("Не понял PR");
   h.state.off = { at: 1, sessions: [], conveyorOn: null, reviewsRun: null, bg: [], crons: {} };
   await h.app.onUpdate(h.tg.text("/review"));

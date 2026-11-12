@@ -571,7 +571,7 @@ export function createApp(d: AppDeps) {
 
   /** One door for every PR button. Everything that lands reads the checks fresh. */
   async function act(verb: string, url: string, head?: string) {
-    if (verb === "review") { const r = await reviewsOne(d.paperclip, url); return r.ok ? "🔁 Ревью запущено" : `Не запустилось: ${r.status}`; }
+    if (verb === "review") { const r = await reviewsOne(d.paperclip, url, true); return r.ok ? "🔁 Ревью запущено" : `Не запустилось: ${r.status}`; }
     if (verb === "unland") { const had = !!state.whenReady?.[url]; delete state.whenReady?.[url]; save(); return had ? "✖️ Не вливаю" : "Уже ушёл: смотри PR"; }
     const { prs, error } = await openPrs(d.paperclip, d.hub, { fresh: [url] }); // only the pressed PR
     if (isOff()) return "Выключено, не трогаю";
@@ -626,7 +626,7 @@ export function createApp(d: AppDeps) {
     const m = arg ? PR_REF.exec(arg) : null;
     if (arg && !m) return void (await tg.send(thread, "Не понял PR. Пример: /review https://github.com/xsolla/neuronet/pull/1"));
     const url = m ? `https://github.com/${m[1]}/pull/${m[2]}` : "";
-    const r = await (url ? reviewsOne(d.paperclip, url) : reviewsAll(d.paperclip));
+    const r = await (url ? reviewsOne(d.paperclip, url, true) : reviewsAll(d.paperclip)); // his own command: forced
     await tg.send(thread, r.ok ? `Ревью запущено: ${url || "все открытые PR"}` : `Не запустилось: ${r.status}`);
   }
 

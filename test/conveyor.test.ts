@@ -163,7 +163,7 @@ test("tick: one action per head, a new head resets, no chatter at all, the list 
   };
   await tick(d); await tick(d);
   expect(cards.length).toBe(0);
-  expect(hits).toEqual([`/reviews/one {"urls":["u1"]}`, `/reviews/one {"urls":["u2"]}`]); // the AIF PR is Paperclip's
+  expect(hits).toEqual([`/reviews/one {"urls":["u1"],"force":false}`, `/reviews/one {"urls":["u2"],"force":false}`]); // the AIF PR is Paperclip's
   expect(boards).toEqual([3, 3]);
   list = [pr({ state: "none", ...NN, url: "u1", head: "def" })];
   await tick(d);

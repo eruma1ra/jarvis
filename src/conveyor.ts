@@ -206,8 +206,9 @@ export type TickDeps = {
 };
 
 const WEB = { "X-AIF": "1", "Content-Type": "application/json" };
-export const reviewsOne = (paperclip: string, url: string) =>
-  fetch(`${paperclip}/reviews/one`, { method: "POST", headers: WEB, body: JSON.stringify({ urls: [url] }) });
+/** force: his own 🔁 press reviews any head. Without it the conveyor follows the pipeline and leaves a head whose review stands. */
+export const reviewsOne = (paperclip: string, url: string, force = false) =>
+  fetch(`${paperclip}/reviews/one`, { method: "POST", headers: WEB, body: JSON.stringify({ urls: [url], force }) });
 export const reviewsAll = (paperclip: string) => fetch(`${paperclip}/reviews/run`, { method: "POST", headers: WEB, body: "{}" });
 
 const known = new Map<string, { head: string; ci: string | null; id: string; gate: Gate; red: string[]; facts: Facts }>();

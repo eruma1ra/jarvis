@@ -1632,3 +1632,21 @@ test("other agents cannot write into chats; the finisher's card comes once per h
   expect(h.tg.sent(topics.finish).filter((x) => x.includes("без дела стоят: 1")).length).toBe(1);
   expect(h.tg.buttons().map((b) => b.callback_data)).toContain("a:go:finish");
 });
+
+test("Входящие ping only what he did not answer in five minutes; an answered one leaves the list", async () => {
+  const now = Date.now() / 1000;
+  const item = (id: string, o: any = {}) => ({ id, source: "slack", who: "Аня", where: "DM", url: "https://x", ...o });
+  let read: any[] = [item("slack-new", { at: now - 60 })];
+  h = harness({ inbox: async () => read, state: { inboxSeen: [] } } as any);
+  await h.app.inboxOnce();
+  expect(h.tg.sent(topics.inbox).filter((x) => x.includes("Новое")).length).toBe(0); // a minute old: he may still answer
+  expect(h.state.inboxList).toEqual([]);
+  read = [item("slack-new", { at: now - 600 }), item("slack-answered", { at: now - 600, done: true })];
+  await h.app.inboxOnce();
+  expect(h.tg.sent(topics.inbox).filter((x) => x.includes("Новое: 1")).length).toBe(1);
+  expect(h.state.inboxList!.map((x: any) => x.id)).toEqual(["slack-new"]);
+  read = [item("slack-new", { at: now - 900, done: true })];
+  await h.app.inboxOnce();
+  expect(h.state.inboxList).toEqual([]); // he answered later: the item goes by itself
+  expect(h.tg.sent(topics.inbox).filter((x) => x.includes("Новое")).length).toBe(1);
+});

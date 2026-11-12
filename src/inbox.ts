@@ -2,21 +2,33 @@
 // Telegram is someone else's server, so an item carries who, where and a link, never the text of a message.
 import { esc, short, type Btn } from "./conveyor";
 
-export type Item = { id: string; source: "slack" | "github" | "jira" | "mail"; who: string; where: string; title?: string; url: string };
+/** at: when it came, in seconds. done: he already answered it, so it leaves the list and never pings. */
+export type Item = { id: string; source: "slack" | "github" | "jira" | "mail"; who: string; where: string; title?: string; url: string; at?: number; done?: boolean };
 const ICON: Record<Item["source"], string> = { slack: "💬", github: "🐙", jira: "🎫", mail: "✉️" };
 const NAME: Record<Item["source"], string> = { slack: "Slack", github: "GitHub", jira: "Jira", mail: "Почта Neuronet" };
 const text = (raw: unknown) => (Array.isArray(raw) ? raw : (raw as any)?.content ?? []).map((b: any) => b?.text ?? "").join("");
 
-/** A detailed Slack search result: blocks of "Channel:", "From:", "Message_ts:", "Permalink:". Bots and his own messages are not for him. */
-export function parseSlack(raw: unknown, me: string): Item[] {
+type Row = { who: string; uid: string; bot: boolean; ts: string; where: string; chan: string; root: string; url: string };
+/** A detailed Slack search result: blocks of "Channel:", "From:", "Message_ts:", "Permalink:". A reply carries its thread in the link. */
+function rows(raw: unknown): Row[] {
   const body = (() => { const t = text(raw); try { return String(JSON.parse(t).results); } catch { return t; } })();
-  return body.split(/^### Result \d+ of \d+$/m).slice(1).flatMap((b: string): Item[] => {
+  return body.split(/^### Result \d+ of \d+$/m).slice(1).flatMap((b: string): Row[] => {
     const from = /^From: (.+?)(?: <[^>]*>)? \(ID: (\w+)\)(.*)$/m.exec(b), ts = /^Message_ts: (\S+)/m.exec(b), url = /^Permalink: \[link\]\(([^)]+)\)/m.exec(b);
-    const channel = /^Channel: (.+?) \(ID:/m.exec(b)?.[1] ?? "?";
-    if (!from || !ts || !url || from[2] === me || /\[BOT\]/.test(from[3]!)) return [];
-    return [{ id: `slack-${ts[1]}`, source: "slack", who: from[1]!, where: channel, url: url[1]!.replace(/\\\//g, "/") }];
+    const ch = /^Channel: (.+?) \(ID: (\w+)\)/m.exec(b);
+    if (!from || !ts || !url) return [];
+    const link = url[1]!.replace(/\\\//g, "/");
+    return [{ who: from[1]!, uid: from[2]!, bot: /\[BOT\]/.test(from[3]!), ts: ts[1]!, where: ch?.[1] ?? "?", chan: ch?.[2] ?? "", root: /[?&]thread_ts=([\d.]+)/.exec(link)?.[1] ?? ts[1]!, url: link }];
   });
 }
+/** What people wrote to him, from every search at once. Bots and his own messages are not for him. A message he already
+ *  answered is `done`: in a DM any later message of his answers it, in a channel one in the same thread. */
+export function slackItems(raws: unknown[], me: string): Item[] {
+  const all = raws.flatMap(rows), mine = all.filter((r) => r.uid === me), seen = new Set<string>();
+  const answered = (x: Row) => mine.some((m) => m.chan === x.chan && Number(m.ts) > Number(x.ts) && (/^D/.test(x.chan) || /DM/.test(x.where) || m.root === x.root));
+  return all.filter((r) => r.uid !== me && !r.bot && !seen.has(r.ts) && !!seen.add(r.ts))
+    .map((r): Item => ({ id: `slack-${r.ts}`, source: "slack", who: r.who, where: r.where, url: r.url, at: Number(r.ts), ...(answered(r) ? { done: true } : {}) }));
+}
+export const parseSlack = (raw: unknown, me: string) => slackItems([raw], me);
 
 const ASKS: Record<string, string> = { mention: "упомянули", assign: "назначили" };
 /** `gh api notifications`, only on his own PRs: other people's PRs are not our work, review requests included. */
@@ -27,7 +39,7 @@ export function parseGithub(out: string, mine: Set<string>): Item[] {
     const ask = ASKS[n.reason];
     if (!ask || !n.subject?.url) return [];
     const url = String(n.subject.url).replace("https://api.github.com/repos/", "https://github.com/").replace("/pulls/", "/pull/");
-    return mine.has(url) ? [{ id: `gh-${n.id}-${n.reason}`, source: "github", who: ask, where: String(n.repository?.name ?? "?"), title: String(n.subject.title ?? ""), url }] : [];
+    return mine.has(url) ? [{ id: `gh-${n.id}-${n.reason}`, source: "github", who: ask, where: String(n.repository?.name ?? "?"), title: String(n.subject.title ?? ""), url, ...(n.updated_at ? { at: Date.parse(n.updated_at) / 1000 } : {}) }] : [];
   });
 }
 

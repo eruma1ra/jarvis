@@ -45,6 +45,7 @@ export type AppDeps = {
 };
 
 const CODEX_MARK = "cache/jarvis-codex/out"; // the -o path in the command line of every Codex worker
+const INBOX_WAIT = 5 * 60; // seconds he has to answer a message himself before Входящие says anything
 const SWEEP = [9, 18]; // Jira sweep hours, Vladivostok
 const REFLECT = [8, 20]; // the look at the agents, Vladivostok: after the night, after the day
 const QUIET = 3 * 3_600_000, ABANDONED = 24 * 3_600_000; // his word 11-09: a finished task goes at once, topic, record and transcript; a quiet one gets a look; a day untouched is over
@@ -457,13 +458,18 @@ export function createApp(d: AppDeps) {
   async function liveInbox() { if (t.inbox && Date.now() >= inboxHeld) await pinned("inbox", t.inbox, inboxPanel()); }
   async function liveAgents() { if (t.agents && Date.now() >= agentsHeld) await pinned("agents", t.agents, await agentsPanel()); }
   /** New items join the list; one short line says so, and the line before it goes, so the topic does not fill up. The first read only remembers. */
-  async function addInbox(read: Item[]) {
+  /** His word 11-12: no ping each time someone writes, only when he has not answered. A message younger than INBOX_WAIT is left
+   *  for the next read; one he answered meanwhile never reaches the topic and leaves the list.
+   *  ponytail: the read runs every 15 min, so a ping comes 5 to 20 min after the message; a shorter read interval if that is too slow. */
+  async function addInbox(read: Item[], now = Date.now() / 1000) {
     if (!t.inbox) return;
     const first = !state.inboxSeen;
     const seen = new Set(state.inboxSeen ?? []);
-    const fresh = first ? [] : read.filter((x) => !seen.has(x.id));
-    state.inboxList = [...fresh, ...(state.inboxList ?? [])].slice(0, 50);
-    state.inboxSeen = [...seen, ...read.map((x) => x.id)].slice(-3000);
+    const done = new Set(read.filter((x) => x.done).map((x) => x.id));
+    const due = read.filter((x) => !x.done && !(x.at && now - x.at < INBOX_WAIT));
+    const fresh = first ? [] : due.filter((x) => !seen.has(x.id));
+    state.inboxList = [...fresh, ...(state.inboxList ?? []).filter((x) => !done.has(x.id))].slice(0, 50);
+    state.inboxSeen = [...seen, ...due.map((x) => x.id), ...done].slice(-3000);
     save();
     if (fresh.length) {
       if (state.inboxPing) await tg.call("deleteMessage", { chat_id: chat(), message_id: state.inboxPing }).catch(() => {});

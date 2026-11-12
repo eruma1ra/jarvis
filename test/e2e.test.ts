@@ -1514,21 +1514,25 @@ test("a session that fails on the login says the plain line once, never the raw 
   expect(h.tg.sent(topics.alerts).length).toBe(1);
 });
 
-test("a topic past 300k of context starts over from its last report", async () => {
+test("a topic compacts itself at 300k; only one that still grew past 450k starts over from its last report", async () => {
   const seen: string[] = [];
   h = harness({ turn: async function* (t) {
     seen.push(t);
-    yield { type: "assistant", message: { content: [], usage: { input_tokens: 1, cache_read_input_tokens: 350_000 } } };
+    yield { type: "assistant", message: { content: [], usage: { input_tokens: 1, cache_read_input_tokens: seen.length === 1 ? 350_000 : 500_000 } } };
     yield result(`отчёт ${seen.length}`);
   } });
+  await h.app.onUpdate(h.tg.text("нулевое", topic(topics.work)));
+  await h.settle();
+  expect(h.q.started[0].settings.autoCompactWindow).toBe(300_000);
+  expect(h.state.sessions[String(topics.work)].sessionId).toBeDefined(); // 350k: Claude Code compacts, the session stays
   await h.app.onUpdate(h.tg.text("первое", topic(topics.work)));
   await h.settle();
   expect(h.state.sessions[String(topics.work)].sessionId).toBeUndefined();
   await h.app.onUpdate(h.tg.text("второе", topic(topics.work)));
   await h.settle();
-  expect(h.q.started[1].resume).toBeUndefined();
-  expect(seen[1]).toContain("отчёт 1");
-  expect(seen[1]).toContain("второе");
+  expect(h.q.started.at(-1).resume).toBeUndefined();
+  expect(seen[2]).toContain("отчёт 2");
+  expect(seen[2]).toContain("второе");
 });
 
 test("a quiet task is judged once per report", async () => {

@@ -53,7 +53,10 @@ const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToo
 const pass = (updatedInput: any) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, updatedInput } });
 const refusal = (said?: string) => (said ? `Элимир ответил вместо кнопки: ${said}` : "Элимир запретил это действие.");
 
-const FRESH = 300_000; // tokens of context after which a topic session starts over
+// His word 11-13: a topic must remember like a Desktop chat does. At COMPACT tokens Claude Code folds the old talk into a detailed
+// summary by itself and the session goes on: same id, his decisions and the PR links stay. Checked on a spike: 103k -> 20k, same session.
+const COMPACT = 300_000;
+const FRESH = 450_000; // the fuse behind it: a topic that still grew past this starts over from its last report
 
 export function sessions(d: SessionDeps) {
   const live = new Map<string, Live>();
@@ -66,7 +69,7 @@ export function sessions(d: SessionDeps) {
       disallowedTools: rec.brief === WAKES ? NO_TOOLS.filter((x) => x !== "SendMessage" && x !== "ListAgents") : NO_TOOLS,
       ...(d.claudePath ? { pathToClaudeCodeExecutable: d.claudePath } : {}),
       settingSources: ["user", "project", "local"],
-      permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true, settings: { effortLevel: "high" },
+      permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true, settings: { effortLevel: "high", autoCompactWindow: COMPACT },
       ...(rec.sessionId ? { resume: rec.sessionId } : {}),
       systemPrompt: { type: "preset", preset: "claude_code", append: brief(rec) },
       mcpServers: d.tools(rec),
@@ -179,7 +182,8 @@ export function sessions(d: SessionDeps) {
     }
     if (rec.closed) await d.tg.call("closeForumTopic", { chat_id: d.chat(), message_thread_id: rec.thread }).catch((e) => d.log("close", String(e)));
     clearTimeout(l.idle);
-    // A topic that lives for days grew to 613k context, and every new message paid for all of it: past FRESH it starts over from its last report.
+    // A topic that lives for days grew to 613k context, and every new message paid for all of it. Compaction keeps it under COMPACT;
+    // only if that did not happen and it grew past FRESH, it starts over from its last report.
     if (rec.kind === "coordinator" && !more && !l.bg && (l.ctx ?? 0) > FRESH && text?.trim()) { rec.sessionId = undefined; rec.handoff = text.slice(-4000); d.save(); return leave(l); }
     l.idle = setTimeout(() => { if (!rec.busy && !l.bg) leave(l); }, d.idleMs);
   }

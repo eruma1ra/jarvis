@@ -34,7 +34,7 @@ test("decide table: quiet unless a PR is ready or needs him", () => {
     [{ state: "clean", ci: null }, undefined, []],
     [{ state: "clean", mergeable: "UNKNOWN" }, undefined, []],
     [{ state: "error" }, undefined, []],
-    [{ state: "ask" }, undefined, ["card:ask:🛠 Починить"]],
+    [{ state: "ask" }, undefined, []],
     [{ ...NN }, undefined, []], // no facts, no card
     [{ ...NN }, facts, [QUEUE]],
     [{ ...NN }, { ...facts, sensitive: true }, [QUEUE]],
@@ -134,7 +134,8 @@ test("card: what it is, where it stands, what to press", () => {
   expect(c({ state: "none" }).text).toContain("Ревью скоро запустится");
   expect(c({ state: "error", jobFailed: true }).text).toContain("Ревью упало");
   expect(labels(c({ state: "error", jobFailed: true }))).not.toContain("🛠 Починить");
-  expect(c({ state: "ask", ask: "Менять API?" }).text).toContain("Codex спрашивает: Менять API?");
+  expect(c({ state: "ask", ask: "Менять API?" }).text).toContain("Codex не закрыл замечание: Менять API?");
+  expect(labels(c({ state: "ask", ask: "Менять API?" }))).toContain("🛠 Починить");
   expect(c({ reviewDecision: "CHANGES_REQUESTED" }).text).toContain("Человек просит правки");
   expect(labels(c({ reviewDecision: "CHANGES_REQUESTED" }))).toContain(LAND);
   expect(c({ mergeable: "CONFLICTING" }, true).text).toContain("Конфликт с базой"); // a pressed 🚀 does not hide what is broken

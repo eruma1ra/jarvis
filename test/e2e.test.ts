@@ -1000,12 +1000,12 @@ test("what touches deploy asks first, once: the wish drops, a question comes wit
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1);
 });
 
-test("a Codex question comes as a card in Вопросы; a review that stopped by itself comes once in Алерты", async () => {
+test("a comment Codex handed back is no question to him: no card in Вопросы or PR, it waits in the list for 🛠", async () => {
   const q = { ...clean, ci: "SUCCESS", head: "ask1234", state: "ask", ask: "Менять API?" };
   h = harness({ prs: [q], sh: async (c) => ({ code: 1, out: "[]" }) });
   await h.app.tickOnce();
   await h.app.tickOnce();
-  expect(h.tg.sent(topics.questions).filter((x) => x.includes("Менять API?")).length).toBe(1);
+  expect(h.tg.sent(topics.questions).length).toBe(0);
   expect(h.tg.sent(topics.pr).filter((x) => x.includes("Менять API?")).length).toBe(0);
 });
 
@@ -1232,18 +1232,6 @@ test("the PR card warns before 🚀, and its 🚀 counts as seen, even when it l
   await h.settle();
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1);
   expect(h.tg.sent(topics.questions).length).toBe(0);
-});
-
-test("the same Codex question on a new head does not come again", async () => {
-  const q: any = { ...clean, ci: "SUCCESS", head: "ask1", state: "ask", ask: "Кто инициатор?" };
-  h = harness({ prs: [q], sh: async () => ({ code: 1, out: "[]" }) });
-  await h.app.tickOnce();
-  q.head = "ask2";
-  await h.app.tickOnce();
-  expect(h.tg.sent(topics.questions).filter((x) => x.includes("Кто инициатор?")).length).toBe(1);
-  q.head = "ask3"; q.ask = "Другой вопрос";
-  await h.app.tickOnce();
-  expect(h.tg.sent(topics.questions).filter((x) => x.includes("Другой вопрос")).length).toBe(1);
 });
 
 test("the agents list: who works, why, on which model; a model is his choice per agent and a live session takes it at once", async () => {

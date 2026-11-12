@@ -9,7 +9,7 @@ export type Pr = {
   state: string; rounds: number; busy: string | null; jobFailed: boolean;
   paperclip?: boolean; // a PR its coder opened, while the Paperclip conveyor is on: its agents own review and fixes
   gate?: Gate; red?: string[]; // from the checks that count, see gateOf; missing = read the overall rollup
-  ask?: string; // what Codex wants him to decide, while state is "ask"
+  ask?: string; // why Codex handed a comment back, while state is "ask": shown on the PR card, never sent as a question
   approved?: string | null; open?: number; // a person approved this head: the final point, `open` comments stay as they are
   id?: string; facts?: Facts; // from the last read of GitHub for this head
 };
@@ -107,7 +107,7 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
   if (pr.paperclip && !isReady(pr)) return []; // two fixers on one PR fight
   // Every PR of his, xsolla/neuronet too: his standing request of 2026-11-06, made knowing its AGENTS.md rule.
   if (pr.state === "findings" || pr.state === "none" || pr.state === "stale") return [{ do: "reviews" }];
-  if (pr.state === "ask") return [{ do: "card", kind: "ask", text: `❓ ${link(pr)} Codex спрашивает:\n${esc(short(pr.ask || "нужно твоё решение", 700))}\n\n🛠 отдаст вопрос рабочему.`, buttons: [{ label: "🛠 Починить", data: `pr:fix:${ref(pr)}`, style: "danger" }] }];
+  if (pr.state === "ask") return []; // Codex handed a comment back: no question to him (his word 11-12), it waits in the list for 🛠, and Claude asks him if a choice is really his
   if (pr.mergeable === "CONFLICTING") return [];
   const line = warning(facts), warn = line ? `\n${line}` : "";
   if (canBypass(pr, facts)) {
@@ -122,7 +122,7 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
 
 const REVIEW: Record<string, string> = {
   none: "ещё не было", stale: "устарело", running: "идёт", queued: "ждёт Codex", fixq: "ждёт правки", fixing: "Codex чинит",
-  findings: "есть замечания", clean: "чистое", error: "упало", ask: "нужен ты",
+  findings: "есть замечания", clean: "чистое", error: "упало", ask: "Codex не справился",
 };
 const ICON: Record<Gate, string> = { pass: "🟢", pending: "⏳", fail: "🔴", approval: "🟢 нужен апрув", noise: "🟡 только XCR" };
 const ciIcon = (pr: Pr) => ICON[gate(pr)];
@@ -160,7 +160,7 @@ function hint(pr: Pr, waiting: boolean) {
   if (pr.busy) return `Сейчас занят: ${pr.busy}.`;
   if (pr.paperclip && !isReady(pr)) return "Этим PR занимается Paperclip.";
   if (pr.state === "error") return "Ревью упало. Жми 🔁 Ревью.";
-  if (pr.state === "ask") return pr.ask ? `Codex спрашивает: ${pr.ask}` : "Codex ждёт твоего решения.";
+  if (pr.state === "ask") return `Codex не закрыл замечание${pr.ask ? `: ${pr.ask}` : ""}. Жми 🛠 Починить: разберётся Claude.`;
   if (broken) return `${broken === "conflict" ? "Конфликт с базой" : broken === "ci" ? "Тесты красные" : broken === "human" ? "Человек просит правки" : "Codex не закрыл замечания"}. Жми 🛠 Починить.`;
   if (pr.reviewDecision === "CHANGES_REQUESTED") return "Человек просит правки.";
   if (onlyXcr(pr)) return "Блокирует только XCR. Жми ⚡ Байпас.";
@@ -197,7 +197,6 @@ export type TickDeps = {
   paperclip: string;
   hub: Hub;
   seen: Record<string, string[]>;            // url -> `${kind}@${head}` already done, one per PR head
-  asked?: Record<string, string>;            // url -> the Codex question he already got: the same words on a new head are no news
   card: (text: string, url: string, buttons?: Btn[], kind?: string) => Promise<unknown>;
   run?: (run: Run) => Promise<unknown>;      // the review conveyor's own state: it can stop by itself
   waiting?: string[];                        // PRs he pressed 🚀 on: they land by themselves, no clean card
@@ -252,15 +251,12 @@ export async function tick(d: TickDeps) {
     for (const a of decide(pr, f)) {
       const key = `${a.do === "card" ? a.kind : a.do}@${pr.head}`;
       if (d.stopped?.() || d.seen[pr.url]?.includes(key) || (a.do === "card" && a.kind !== "bypass" && d.waiting?.includes(pr.url))) continue;
-      const repeat = a.do === "card" && a.kind === "ask" && !!d.asked && d.asked[pr.url] === pr.ask;
-      if (repeat) { /* the card he has still stands */ }
-      else if (a.do === "card") await d.card(a.text, pr.url, a.buttons, a.kind);
+      if (a.do === "card") await d.card(a.text, pr.url, a.buttons, a.kind);
       else if (!(await reviewsOne(d.paperclip, pr.url)).ok) continue;
-      if (a.do === "card" && a.kind === "ask" && d.asked) d.asked[pr.url] = pr.ask ?? "";
       (d.seen[pr.url] ??= []).push(key); // after the send: a failed one is tried again next tick
     }
   }
   const open = new Set(prs.map((p) => p.url));
-  for (const url of Object.keys(d.seen)) if (!open.has(url)) { delete d.seen[url]; if (d.asked) delete d.asked[url]; }
+  for (const url of Object.keys(d.seen)) if (!open.has(url)) delete d.seen[url];
   await d.board?.(prs, !!error);
 }

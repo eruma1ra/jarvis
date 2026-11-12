@@ -947,7 +947,7 @@ export function createApp(d: AppDeps) {
   }
 
   async function worker(pr: Pr, kind: string) {
-    const what = kind === "ci" ? "CI красный" : kind === "conflict" ? "Конфликт с базой" : kind === "human" ? "Человек просит правки: прочитай его ревью и почини только его замечания. В сообщение коммита добавь строку `Review-fix: <его логин>`: по ней ревью Codex на этот коммит не запустится" : kind === "ask" ? `Codex спрашивает: ${pr.ask ?? "нужно решение"}` : "Codex не закрыл замечания";
+    const what = kind === "ci" ? "CI красный" : kind === "conflict" ? "Конфликт с базой" : kind === "human" ? "Человек просит правки: прочитай его ревью и почини только его замечания. В сообщение коммита добавь строку `Review-fix: <его логин>`: по ней ревью Codex на этот коммит не запустится" : kind === "ask" ? `Codex не смог закрыть замечание и пишет: ${pr.ask ?? "причина не названа"}. Разберись сам: логи CI читай через gh, описание PR правь сам. Элимира спрашивай, только если выбор может сделать только он: один AskUserQuestion с вариантами` : "Codex не закрыл замечания";
     const prompt = `${what} на PR ${pr.url}. Почини в ветке этого PR и запушь. Ветку, которая просто отстала от базы, не обновляй.`;
     const live = Object.values(state.sessions).find((r) => r.pr === pr.url && !r.closed);
     if (live) { sessions.send(live, prompt); return true; }
@@ -980,8 +980,8 @@ export function createApp(d: AppDeps) {
     if (isOff()) return;
     await landWaiting();
     await tick({
-      paperclip: d.paperclip, hub: d.hub, seen: state.seen, asked: (state.asked ??= {}), log, board: liveBoard, waiting: waiting(), stopped: isOff, run: reviewStopped,
-      card: (text, url, b, kind) => tg.send(kind === "ask" ? t.questions : t.pr, text, [...(b?.length ? [b] : []), [{ label: "🌐 Открыть", url }]], { html: true }),
+      paperclip: d.paperclip, hub: d.hub, seen: state.seen, log, board: liveBoard, waiting: waiting(), stopped: isOff, run: reviewStopped,
+      card: (text, url, b) => tg.send(t.pr, text, [...(b?.length ? [b] : []), [{ label: "🌐 Открыть", url }]], { html: true }),
     });
     await liveAgents();
     await loopsOnce();

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { board, bucket, canBypass, decide, gateOf, moves, prCard, tick, type Pr } from "../src/conveyor";
+import { board, bucket, canBypass, decide, gateOf, moves, phase, prCard, tick, type Pr } from "../src/conveyor";
 
 const pr = (o: Partial<Pr> = {}): Pr => ({
   url: "https://github.com/xsolla/ai-task-factory/pull/1", repo: "xsolla/ai-task-factory", number: 1, title: "t", isDraft: false,
@@ -240,4 +240,14 @@ test("a warned card lands with the head he saw; a plain one keeps 🚀", () => {
   const data = (f: any) => (decide(pr({ ...NN, head: "abcdef1234" }), f)[0] as any).buttons[0].data;
   expect(data({ sensitive: true, needsHuman: false })).toBe("pr:go:xsolla/neuronet#1:abcdef1");
   expect(data({ sensitive: false, needsHuman: false })).toBe("pr:land:xsolla/neuronet#1");
+});
+
+test("a PR a person approved says who approved and what stays open, not «ревью чистое»", () => {
+  const pr: any = { url: "https://github.com/xsolla/ai-task-factory/pull/7", repo: "xsolla/ai-task-factory", number: 7, title: "t", state: "clean", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 9, baseRefName: "main", head: "abc", isDraft: false, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null, gate: "pass", approved: "BHGAustin", open: 2 };
+  const [card] = decide(pr, { sensitive: false, needsHuman: false }) as any[];
+  expect(card.text).toContain("одобрил BHGAustin");
+  expect(card.text).toContain("Открытых замечаний: 2");
+  expect(card.text).not.toContain("ревью чистое");
+  expect(phase(pr)).toContain("одобрил BHGAustin");
+  expect((decide({ ...pr, approved: null, open: 0 }, { sensitive: false, needsHuman: false }) as any[])[0].text).toContain("ревью чистое");
 });

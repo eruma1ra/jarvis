@@ -10,6 +10,7 @@ export type Pr = {
   paperclip?: boolean; // a PR its coder opened, while the Paperclip conveyor is on: its agents own review and fixes
   gate?: Gate; red?: string[]; // from the checks that count, see gateOf; missing = read the overall rollup
   ask?: string; // what Codex wants him to decide, while state is "ask"
+  approved?: string | null; open?: number; // a person approved this head: the final point, `open` comments stay as they are
   id?: string; facts?: Facts; // from the last read of GitHub for this head
 };
 export type Facts = { sensitive: boolean; needsHuman: boolean; ciFix?: boolean; github?: boolean };
@@ -98,6 +99,8 @@ export function nextStep(pr: Pr) {
   return how === "queue" ? "Можно в очередь." : how === "merge" ? "Можно вливать." : SELF_MERGING.has(pr.repo) ? "Вольётся сам." : "Вливай на GitHub.";
 }
 
+/** "Clean" by a person's approval is said as it is: who approved, and what stays open under it. */
+const verdict = (pr: Pr) => (pr.approved ? `одобрил ${esc(pr.approved)}${pr.open ? `\n⚠️ Открытых замечаний: ${pr.open}. Их никто не чинит: апрув — финальная точка.` : ""}` : "ревью чистое");
 /** Needs Facts only when the PR is ready, see isReady. A broken PR says nothing: it waits in the list for his 🛠. */
 export function decide(pr: Pr, facts?: Facts): Act[] {
   if (pr.isInMergeQueue || BUSY_STATES.has(pr.state) || pr.busy || pr.jobFailed) return [];
@@ -109,12 +112,12 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
   const line = warning(facts), warn = line ? `\n${line}` : "";
   if (canBypass(pr, facts)) {
     const why = gate(pr) === "noise" ? "Блокирует только XCR." : "Это починка CI/CD, а красный обязательный тест.";
-    return [{ do: "card", kind: "bypass", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${why} Можно байпас.${warn}`, buttons: [{ label: "⚡ Байпас", data: bypassData(pr, "pr"), style: "danger" }] }];
+    return [{ do: "card", kind: "bypass", text: `✅ ${link(pr)} ${verdict(pr)}\n${esc(short(pr.title, 80))}\n${why} Можно байпас.${warn}`, buttons: [{ label: "⚡ Байпас", data: bypassData(pr, "pr"), style: "danger" }] }];
   }
   if (!isReady(pr) || !facts) return []; // waiting for CI, or no facts: no card
   const step = facts.github && !landing(pr) && pr.repo === AUTOMATIONS ? "Сам не вольётся: .github идёт только руками. Вливай на GitHub." : nextStep(pr);
   const buttons = seenWarning(moves(pr, false, "pr"), pr, "pr", warn);
-  return [{ do: "card", kind: "ready", text: `✅ ${link(pr)} ревью чистое\n${esc(short(pr.title, 80))}\n${step}${warn}`, buttons }];
+  return [{ do: "card", kind: "ready", text: `✅ ${link(pr)} ${verdict(pr)}\n${esc(short(pr.title, 80))}\n${step}${warn}`, buttons }];
 }
 
 const REVIEW: Record<string, string> = {
@@ -123,7 +126,7 @@ const REVIEW: Record<string, string> = {
 };
 const ICON: Record<Gate, string> = { pass: "🟢", pending: "⏳", fail: "🔴", approval: "🟢 нужен апрув", noise: "🟡 только XCR" };
 const ciIcon = (pr: Pr) => ICON[gate(pr)];
-export const phase = (pr: Pr) => `ревью: ${REVIEW[pr.state] ?? pr.state}, тесты ${ciIcon(pr)}${pr.mergeable === "CONFLICTING" ? ", конфликт" : ""}`;
+export const phase = (pr: Pr) => `ревью: ${pr.approved && pr.state === "clean" ? `одобрил ${pr.approved}` : REVIEW[pr.state] ?? pr.state}, тесты ${ciIcon(pr)}${pr.mergeable === "CONFLICTING" ? ", конфликт" : ""}`;
 
 type Bucket = "ready" | "queue" | "work" | "stuck";
 export function bucket(pr: Pr): Bucket {

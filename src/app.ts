@@ -594,7 +594,7 @@ export function createApp(d: AppDeps) {
     if (cmd === "on") return void run(() => on(switchDeps(thread)));
     if (cmd === "status") { const p = await panel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "prs") { const b = await listBoard().catch(() => null); boardHeld = 0; return void (await (b ? bring("board", t.pr, thread, b) : tg.send(thread, "Paperclip не отвечает."))); }
-    if (cmd === "reviewall") { const r = await reviewsAll(d.paperclip).catch(() => null); return void (await tg.send(thread, r?.ok ? "🔁 Ревью запущено: где нет чистого ревью. Одобренные и те, что вольются сами, пропущены." : "Ревью не запустилось.")); }
+    if (cmd === "reviewall") { const r = await reviewsAll(d.paperclip).catch(() => null); return void (await tg.send(thread, r?.ok ? "🔁 Ревью запущено там, где оно нужно. Не трогаю: чистые, одобренные человеком, починки его замечаний, обновления ветки, очередь и PR, с которыми работает сессия." : "Ревью не запустилось.")); }
     if (cmd === "jira") return openJira(thread);
     if (cmd === "auto") { state.autopilot = !state.autopilot; save(); return void (await tg.send(thread, state.autopilot ? "🛫 Автопилот включён: агенты решают сами." : "🛫 Автопилот выключен.")); }
     if (cmd === "agents") { agentsHeld = 0; return void (await bring("agents", t.agents, thread, await agentsPanel())); }
@@ -889,7 +889,7 @@ export function createApp(d: AppDeps) {
       if (what === "auto") { state.autopilot = !state.autopilot; save(); void toast(state.autopilot ? "🛫 Автопилот включён" : "🛫 Автопилот выключен"); return repanel(); }
       if (isOff() && what !== "unland") return void (await toast("Выключено. Сначала включи."));
       if (what === "clip") return safely(async () => { await post(d.paperclip, "/conveyor/power", { on: ref === "on" }); await toast(ref === "on" ? "▶️ Paperclip включён" : "⏸ Paperclip на паузе"); await repanel(); });
-      if (what === "reviewall") { const r = await reviewsAll(d.paperclip); return void (await toast(r.ok ? "🔁 Ревью запущено: где нет чистого ревью. Одобренные и те, что вольются сами, пропущены." : `Не запустилось: ${r.status}`)); }
+      if (what === "reviewall") { const r = await reviewsAll(d.paperclip); return void (await toast(r.ok ? "🔁 Ревью запущено там, где оно нужно. Не трогаю: чистые, одобренные человеком, починки его замечаний, обновления ветки, очередь и PR, с которыми работает сессия." : `Не запустилось: ${r.status}`)); }
       void toast("⏳ Делаю");
       return safely(async () => {
         const shown = draw("⏳ Делаю"); // a review or a landing can take seconds: the card says so at once
@@ -947,7 +947,7 @@ export function createApp(d: AppDeps) {
   }
 
   async function worker(pr: Pr, kind: string) {
-    const what = kind === "ci" ? "CI красный" : kind === "conflict" ? "Конфликт с базой" : kind === "human" ? "Человек просит правки: прочитай его ревью" : kind === "ask" ? `Codex спрашивает: ${pr.ask ?? "нужно решение"}` : "Codex не закрыл замечания";
+    const what = kind === "ci" ? "CI красный" : kind === "conflict" ? "Конфликт с базой" : kind === "human" ? "Человек просит правки: прочитай его ревью и почини только его замечания. В сообщение коммита добавь строку `Review-fix: <его логин>`: по ней ревью Codex на этот коммит не запустится" : kind === "ask" ? `Codex спрашивает: ${pr.ask ?? "нужно решение"}` : "Codex не закрыл замечания";
     const prompt = `${what} на PR ${pr.url}. Почини в ветке этого PR и запушь. Ветку, которая просто отстала от базы, не обновляй.`;
     const live = Object.values(state.sessions).find((r) => r.pr === pr.url && !r.closed);
     if (live) { sessions.send(live, prompt); return true; }

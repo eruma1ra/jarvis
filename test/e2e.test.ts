@@ -326,7 +326,7 @@ test("agents: nothing starts alone, a press starts one in its topic, all at once
   await h.app.onUpdate(h.tg.press("a:go:factory"));
   await h.settle();
   expect(h.q.started.length).toBe(1);
-  expect(h.tg.sent(topics.factory).at(-1)).toContain("упавшие заказы");
+  expect(h.tg.sent(topics.factory).at(-1)).toContain("Отменено после начала работы");
   expect(h.q.started[0].systemPrompt.append).toContain("контроль");
   await h.app.onUpdate(h.tg.press("a:all"));
   await h.settle();

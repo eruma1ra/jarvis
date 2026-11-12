@@ -3,7 +3,7 @@
 export type Agent = { id: string; title: string; icon: string; brief: string; go: string; why: string };
 
 export const AGENTS: Agent[] = [
-  { id: "factory", title: "AI Factory", icon: "🏭", brief: "factory.md", go: "Разбери упавшие заказы за сутки. Найди причину, а не следствие. Ничего не меняй, пришли отчёт.", why: "Разбирает упавшие заказы фабрики и ищет причину." },
+  { id: "factory", title: "AI Factory", icon: "🏭", brief: "factory.md", go: "Разбери за 7 дней две группы из Studio V2: «Сбой» и «Отменено после начала работы». Найди причины, а не следствия. Ничего не меняй: пришли отчёт и спроси, что чинить.", why: "Разбирает сбои и отмены после начала работы, ищет причину." },
   { id: "infra", title: "Инфра", icon: "🧰", brief: "infra.md", go: "Разбери ~/.claude/papercuts.md.", why: "Чинит хуки, скиллы и настройки там, где агенты спотыкаются." },
   { id: "tickets", title: "Jira", icon: "🎫", brief: "jira.md", go: "Сделай обход всех моих тикетов по своей инструкции.", why: "Обходит твои тикеты: что закрыть, что добить." },
   { id: "inbox", title: "Входящие", icon: "📥", brief: "inbox.md", go: "Разбери всё, что ждёт. Что кто хочет и что советуешь.", why: "Разбирает, что люди хотят от тебя." },
@@ -27,7 +27,7 @@ export const TOPICS: Record<string, { keys: string[][] | null; role: string }> =
   alerts: { keys: null, role: "Алерты: что надо разобрать." },
   agents: { keys: null, role: "Агенты: кто что делает, зачем и на какой модели. Здесь же выбор модели." },
   cloud: { keys: null, role: "Neuronet: пиши сюда, работа идёт в облаке компании, сон Mac её не остановит. Только чтение. Итог придёт сюда." },
-  factory: { keys: AGENT_KEYS, role: "AI Factory: разбор упавших заказов." },
+  factory: { keys: AGENT_KEYS, role: "AI Factory: причины сбоев и отмен после начала работы." },
   infra: { keys: AGENT_KEYS, role: "Инфра: хуки, скиллы, настройки." },
   models: { keys: AGENT_KEYS, role: "Модели: кроны, пикер, выбор моделей." },
   finish: { keys: AGENT_KEYS, role: "Доводчик: добивает твои чаты Claude до конца." },

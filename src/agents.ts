@@ -7,6 +7,7 @@ export const AGENTS: Agent[] = [
   { id: "infra", title: "Инфра", icon: "🧰", brief: "infra.md", go: "Разбери ~/.claude/papercuts.md.", why: "Чинит хуки, скиллы и настройки там, где агенты спотыкаются." },
   { id: "tickets", title: "Jira", icon: "🎫", brief: "jira.md", go: "Сделай обход всех моих тикетов по своей инструкции.", why: "Обходит твои тикеты: что закрыть, что добить." },
   { id: "inbox", title: "Входящие", icon: "📥", brief: "inbox.md", go: "Разбери всё, что ждёт. Что кто хочет и что советуешь.", why: "Разбирает, что люди хотят от тебя." },
+  { id: "finish", title: "Доводчик", icon: "🏁", brief: "finish.md", go: "Пройди по моим живым чатам Claude. Найди недоделанное. Чаты, которые могут продолжить сами, пни. Пришли отчёт.", why: "Добивает твои чаты Claude: открытые PR, флаги, тикеты." },
   { id: "models", title: "Модели", icon: "🎚", brief: "models.md", go: "Покажи, на чём сейчас работают модели: кроны, чаты, пикер, агенты фабрики. Что сломано и что дорого. Ничего не меняй, пришли отчёт.", why: "Смотрит модели Neuronet: кроны, пикер, цена." },
 ];
 
@@ -29,4 +30,5 @@ export const TOPICS: Record<string, { keys: string[][] | null; role: string }> =
   factory: { keys: AGENT_KEYS, role: "AI Factory: разбор упавших заказов." },
   infra: { keys: AGENT_KEYS, role: "Инфра: хуки, скиллы, настройки." },
   models: { keys: AGENT_KEYS, role: "Модели: кроны, пикер, выбор моделей." },
+  finish: { keys: AGENT_KEYS, role: "Доводчик: добивает твои чаты Claude до конца." },
 };

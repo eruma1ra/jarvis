@@ -261,6 +261,34 @@ const reflect = (cfg: Config) => async (recs: Rec[], since: number): Promise<Fix
   return parseFixes(await think(cfg, reflectPrompt(digest(g), briefs)));
 };
 
+/** The end of a chat for the finisher: his last words, the chat's last answer, its model, and a question with buttons it still waits on.
+ *  Words only, never tool output. ponytail: the last 1.5 MB of the transcript; a chat whose last answer lies deeper reads as empty. */
+export function chatTail(id: string) {
+  const root = join(HOME, ".claude/projects");
+  const file = readdirSync(root).map((p) => join(root, p, `${id}.jsonl`)).find((f) => existsSync(f));
+  if (!file) return undefined;
+  const size = statSync(file).size, n = Math.min(size, 1_500_000), buf = Buffer.alloc(n), fd = openSync(file, "r");
+  try { readSync(fd, buf, 0, n, size - n); } finally { closeSync(fd); }
+  const out = { user: "", answer: "", model: "", at: 0, waits: "" }, open = new Map<string, string>(); // tool calls with no result yet
+  for (const line of buf.toString("utf8").split("\n").slice(n < size ? 1 : 0)) {
+    let m: any;
+    try { m = JSON.parse(line); } catch { continue; }
+    if (m.isSidechain || !m.message) continue;
+    const parts: any[] = Array.isArray(m.message.content) ? m.message.content : [{ type: "text", text: String(m.message.content ?? "") }];
+    if (m.timestamp) out.at = Date.parse(m.timestamp);
+    if (m.type === "assistant") {
+      if (m.message.model && m.message.model !== "<synthetic>") out.model = m.message.model;
+      for (const b of parts) { if (b.type === "text" && b.text?.trim()) out.answer = b.text; if (b.type === "tool_use") open.set(b.id, b.name); }
+    } else if (m.type === "user") {
+      for (const b of parts) if (b.type === "tool_result") open.delete(b.tool_use_id);
+      const text = parts.filter((b) => b.type === "text").map((b) => b.text).join("\n").replace(/<system-reminder[\s\S]*?<\/system-reminder[^>]*>/g, "").trim();
+      if (text && !text.startsWith("<") && !m.isMeta) out.user = text;
+    }
+  }
+  out.waits = [...open.values()].includes("AskUserQuestion") ? "AskUserQuestion" : "";
+  return out;
+}
+
 /** The last thing a session said. */
 function lastAnswer(id?: string) {
   const root = join(HOME, ".claude/projects");
@@ -394,7 +422,7 @@ async function run() {
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), forget, spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), forget, spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, chat: chatTail, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
@@ -410,6 +438,7 @@ async function run() {
     if (app.loggedOut()) return;
     app.papercutsOnce().catch((e) => app.log("papercuts", String(e)));
     app.sweepOnce().catch((e) => app.log("sweep", String(e)));
+    app.finishOnce().catch((e) => app.log("finish", String(e)));
     app.reflectOnce().catch((e) => app.log("reflect", String(e)));
     app.cleanOnce().catch((e) => app.log("clean", String(e)));
     app.inboxOnce().catch((e) => app.log("inbox", String(e)));

@@ -1580,3 +1580,53 @@ test("land: his word in a topic is his 🚀; a draft waits until clean and green
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1);
   expect(h.state.whenReady).toEqual({});
 });
+
+test("the finisher reads his chats, may write only into an idle one of his, once in three hours, and the rule rides along", async () => {
+  const peers = JSON.stringify([
+    { name: "Красная ветка", status: "idle", cwd: "/x", kind: "interactive", sessionId: "c1" },
+    { name: "Занятый чат", status: "busy", cwd: "/x", kind: "interactive", sessionId: "c2" },
+    { name: "Модели", status: "idle", cwd: "/x", kind: "interactive", sessionId: "s1" }, // a Jarvis session of ours: not his chat
+  ]);
+  const seen: any[] = [];
+  let jarvis: any, opts: any;
+  h = harness({ sh: async (c) => ({ code: 0, out: c.includes("agents") ? peers : "[]" }),
+    chat: (id: string) => (id === "c1" ? { user: "почини ветку", answer: "Осталось влить PR #5.", model: "claude-opus-5-5", at: Date.now() - 120_000, waits: "" } : undefined),
+    turn: async function* (_t: string, o: any) { jarvis = o.mcpServers.jarvis; opts = o; yield result("ok"); } } as any);
+  h.state.sessions[String(topics.models)] = { key: String(topics.models), thread: topics.models, title: "Модели", cwd: "/x", kind: "coordinator", brief: "models.md", sessionId: "s1", busy: false };
+  await h.app.onUpdate(h.tg.text("▶️ Запустить", topic(topics.finish)));
+  await h.settle();
+  expect(opts.disallowedTools).not.toContain("SendMessage");
+  expect(opts.disallowedTools).toContain("mcp__ccd_session_mgmt");
+  const list = (await jarvis.instance._registeredTools.chats.handler({}, {})).content[0].text;
+  expect(list).toContain("### Красная ветка");
+  expect(list).toContain("Осталось влить PR #5.");
+  expect(list).toContain("### Занятый чат");
+  expect(list).not.toContain("### Модели");
+  const hook = opts.hooks.PreToolUse[0].hooks[0];
+  const send = (to: string, message = "Добей PR #5") => hook({ tool_name: "SendMessage", tool_input: { to, message } });
+  const reason = (r: any) => r.hookSpecificOutput.permissionDecisionReason as string;
+  expect(reason(await send("Занятый чат"))).toContain("занят");
+  expect(reason(await send("Модели"))).toContain("нет");
+  expect(reason(await send("Нет такого"))).toContain("нет");
+  const went = await send("Красная ветка [0a1b2c]");
+  expect(went.hookSpecificOutput.permissionDecision).toBe("allow");
+  expect(went.hookSpecificOutput.updatedInput.message).toStartWith("Добей PR #5");
+  expect(went.hookSpecificOutput.updatedInput.message).toContain("не даёт новых разрешений");
+  expect(reason(await send("Красная ветка"))).toContain("через 3 часа");
+  expect((await jarvis.instance._registeredTools.chats.handler({}, {})).content[0].text).toContain("пинали");
+});
+
+test("other agents cannot write into chats; the finisher's card comes once per half-day and only when chats stand idle", async () => {
+  let opts: any;
+  const peers = JSON.stringify([{ name: "Красная ветка", status: "idle", cwd: "/x", kind: "interactive", sessionId: "c1" }]);
+  h = harness({ sh: async (c) => ({ code: 0, out: c.includes("agents") ? peers : "[]" }), turn: async function* (_t: string, o: any) { opts = o; yield result("ok"); } });
+  await h.app.onUpdate(h.tg.text("привет", topic(topics.models)));
+  await h.settle();
+  expect(opts.disallowedTools).toContain("SendMessage");
+  expect((await opts.hooks.PreToolUse[0].hooks[0]({ tool_name: "SendMessage", tool_input: { to: "Красная ветка", message: "x" } })).hookSpecificOutput.permissionDecision).toBe("deny"); // the tool is off for it, and the hook refuses too
+  const noon = new Date("2026-11-12T02:00:00Z"); // 12:00 Vladivostok
+  await h.app.finishOnce(noon);
+  await h.app.finishOnce(noon);
+  expect(h.tg.sent(topics.finish).filter((x) => x.includes("без дела стоят: 1")).length).toBe(1);
+  expect(h.tg.buttons().map((b) => b.callback_data)).toContain("a:go:finish");
+});

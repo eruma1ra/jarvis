@@ -15,6 +15,7 @@ export type SessionDeps = {
   claudePath?: string; model: string; briefDir: string; idleMs: number; tools: (rec: Rec) => Options["mcpServers"]; log: (...a: unknown[]) => void;
   lockedBy?: (rec: Rec, keys: string[]) => Promise<string | undefined>; // a live session already on one of these tickets
   off?: () => boolean; // the one door every start goes through
+  kick?: (input: any) => Promise<{ deny: string } | { input: any }>; // a message into one of his chats: only the finisher has the tool, the service checks every send
   door?: (rec: Rec) => { thread?: number; link?: string; at?: (msg: number) => string }; // where his decisions wait: one topic for all agents
   limit?: (info: any) => void; // what Claude says about the plan's limit
   autopilot?: () => boolean; // he is out: questions are not for him now
@@ -25,6 +26,7 @@ export type SessionDeps = {
 const NO_TOOLS = ["mcp__plugin_desktop-commander_desktop-commander", "mcp__claude-in-chrome", "mcp__chrome-devtools", "mcp__computer-use", "mcp__Control_Chrome", "mcp__terminal",
   "mcp__scheduled-tasks", "mcp__ccd_session", "mcp__ccd_session_mgmt", "mcp__claude_ai_TinyFish", "mcp__claude_ai_Claude_Docs",
   "CronCreate", "CronDelete", "ScheduleWakeup", "RemoteTrigger", "Workflow", "Monitor", "SendMessage", "ListAgents"]; // and what starts work later or elsewhere
+const WAKES = "finish.md"; // the one agent that may write into his other chats
 const MONTH = 30 * 24 * 3600; // ponytail: hook timeout must be a number; a month stands for "until pressed"
 const SHOW_AFTER = 30_000, SHOW_EVERY = 20_000; // a long turn gets one quiet line with what it does now
 const doing = (t: any) => String(t.input?.description ?? "").slice(0, 80) || String(t.name).split("__").pop()!;
@@ -61,7 +63,7 @@ export function sessions(d: SessionDeps) {
   function options(rec: Rec, l: Live): Options {
     return {
       cwd: rec.cwd, env: { ...d.env(), JARVIS_SESSION: "1", PATH: `${join(d.briefDir, "../bin")}:${d.env().PATH ?? process.env.PATH}` }, model: rec.model ?? d.model, abortController: l.ac,
-      disallowedTools: NO_TOOLS,
+      disallowedTools: rec.brief === WAKES ? NO_TOOLS.filter((x) => x !== "SendMessage" && x !== "ListAgents") : NO_TOOLS,
       ...(d.claudePath ? { pathToClaudeCodeExecutable: d.claudePath } : {}),
       settingSources: ["user", "project", "local"],
       permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true, settings: { effortLevel: "high" },
@@ -82,6 +84,7 @@ export function sessions(d: SessionDeps) {
       },
       hooks: { PreToolUse: [{ timeout: MONTH, onFailure: "block", hooks: [async (h) => {
         const { tool_name, tool_input, cwd } = h as { tool_name: string; tool_input: any; cwd?: string };
+        if (tool_name === "SendMessage") { const k = rec.brief === WAKES ? await d.kick?.(tool_input) : undefined; return !k || "deny" in k ? deny(k?.deny ?? "Другие чаты будит только Доводчик.") : pass(k.input); }
         const seen = withScripts(tool_input, cwd, resolve(d.briefDir, ".."));
         const v = guard(tool_name, seen, rec.self);
         if (v.action === "deny") return deny(v.reason);

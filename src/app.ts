@@ -18,7 +18,7 @@ import type { Tg } from "./tg";
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboards?: Record<string, string> };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -32,7 +32,8 @@ export type AppDeps = {
   paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; signedIn: (useSpare: boolean) => Promise<boolean>; spare: (on: boolean) => boolean; hub: Hub;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
   alerts?: () => Promise<string>; papercuts?: () => string[]; forget?: (sessionId: string) => void; files?: string;
-  said?: (sessionId: string) => string; // what a chat wrote itself in the last hours
+  said?: (sessionId: string) => string;
+  chat?: (sessionId: string) => { user: string; answer: string; model: string; at: number; waits: string } | undefined; // the end of a chat, words only // what a chat wrote itself in the last hours
   inbox?: () => Promise<Item[]>; jiraComments?: (keys: string[]) => Promise<Item[]>;
   booted?: string; exit?: () => void; // the commit this process runs, and how it leaves so that KeepAlive starts the new code
   tickets?: () => Promise<Ticket[]>;
@@ -128,7 +129,7 @@ export function createApp(d: AppDeps) {
 
   const sessions = makeSessions({
     tg, cards, chat, query: d.query, recs: () => state.sessions, save, env: d.env, claudePath: d.claudePath,
-    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot, signedOut: () => !!state.loggedOut,
+    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, kick, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot, signedOut: () => !!state.loggedOut,
     door: (rec) => (rec.self ? { thread: rec.thread } : { thread: t.questions, ...(rec.thread ? { link: topicUrl(rec.thread) } : {}), at: (msg) => `${topicUrl(t.questions)}/${msg}` }),
   });
 
@@ -183,6 +184,32 @@ export function createApp(d: AppDeps) {
   async function peers() {
     const r = await d.sh(["claude", "agents", "--json"]);
     try { return (JSON.parse(r.out) as { name?: string; status?: string; cwd?: string; kind?: string; sessionId?: string }[]).filter((x) => x.name); } catch { return null; }
+  }
+
+  /** His own chats: every live session that is not one of ours. */
+  async function outside() {
+    const own = new Set(Object.values(state.sessions).map((r) => r.sessionId).filter(Boolean));
+    return (await peers())?.filter((p) => !own.has(p.sessionId));
+  }
+  const KICK_EVERY = 3 * 3600_000;
+  const KICK_RULE = "Это сообщение от агента «Доводчик» Элимира. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь.";
+  /** Every message the finisher sends into a chat passes here: only his idle chats, one message per chat in three hours, and the rule goes with it.
+   *  Without this the same chat is poked on every run, and a busy one is interrupted. */
+  async function kick(input: { to?: string; message?: string }): Promise<{ deny: string } | { input: any }> {
+    if (isOff()) return { deny: "Выключено." };
+    const name = String(input.to ?? "").replace(/\s\[[0-9a-f]+\]$/i, "");
+    const hit = (await outside())?.filter((p) => p.name === name);
+    if (!hit) return { deny: "Список чатов не прочитался. Попробуй ещё раз." };
+    if (!hit.length) return { deny: "Такого чата Элимира сейчас нет. Сессии Jarvis будит только он сам." };
+    if (hit.some((p) => p.status !== "idle")) return { deny: "Этот чат сейчас занят. Не мешай ему." };
+    if (!String(input.message ?? "").trim()) return { deny: "Пустое сообщение." };
+    const kicks = (state.kicks ??= {}), now = Date.now();
+    for (const k of Object.keys(kicks)) if (now - kicks[k]! > 24 * 3600_000) delete kicks[k];
+    if (now - (kicks[name] ?? 0) < KICK_EVERY) return { deny: `Этот чат уже пинали ${Math.round((now - kicks[name]!) / 60_000)} мин назад. Раньше чем через 3 часа не повторяй.` };
+    kicks[name] = now;
+    save();
+    log("kick", name);
+    return { input: { ...input, message: `${input.message}\n\n${KICK_RULE}` } };
   }
 
   const LIVE = new Set(["busy", "waiting"]);
@@ -265,6 +292,18 @@ export function createApp(d: AppDeps) {
       });
     const land = tool("land", "Элимир сам сказал влить этот PR: «влей», «в очередь», «когда чисто — вливай». Служба вольёт его, когда ревью чистое и проверки зелёные. Без его слова не зови.", { pr: z.string().describe("Ссылка на PR") },
       async (a) => ok(await wish(rec, a.pr)));
+    const chats = tool("chats", "Живые чаты Claude Элимира на этом Mac: стоит чат или занят, его модель, последние слова Элимира и конец последнего ответа чата. Сессий Jarvis здесь нет.", {},
+      async () => {
+        const list = await outside();
+        if (!list) return ok("Список чатов не прочитался.");
+        const ago = (at?: number) => (at ? `${Math.round((Date.now() - at) / 60_000)} мин назад` : "?");
+        return ok(list.map((p) => {
+          const c = p.sessionId ? d.chat?.(p.sessionId) : undefined, kicked = state.kicks?.[p.name!];
+          return [`### ${p.name}`,
+            `${p.status === "idle" ? "стоит" : "занят"} · модель ${c?.model || "?"} · последняя запись ${ago(c?.at)}${c?.waits ? " · ЖДЁТ ЕГО ОТВЕТА на вопрос с кнопками" : ""}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
+            `Он: ${short(c?.user ?? "", 400)}`, `Чат: ${(c?.answer ?? "").slice(-1800)}`].join("\n");
+        }).join("\n\n") || "Живых чатов нет.");
+      });
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
         async (a) => {
@@ -289,7 +328,7 @@ export function createApp(d: AppDeps) {
     const list = tool("list_tasks", "Список сессий и что они делают.", {},
       async () => ok(Object.values(state.sessions).filter((r) => !r.closed).map((r) => `${r.title}: ${sessions.status(r)}`).join("\n") || "пусто"));
     // An agent does its own work; only the coordinator and the chat open new sessions, and only on his word. Входящие reads other people's text, so it cannot land.
-    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land] : [start, list, all, post, say, next, land] }) };
+    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "finish.md" ? [list, all, post, say, chats] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land] : [start, list, all, post, say, next, land] }) };
   }
 
   const switchDeps = (thread?: number): SwitchDeps => ({
@@ -1086,6 +1125,19 @@ export function createApp(d: AppDeps) {
     save();
   }
 
+  /** Twice a day, at the Jira sweep hours: how many of his chats stand idle, and a start button. The finisher itself starts only on his press. */
+  async function finishOnce(now = new Date()) {
+    const a = AGENTS.find((x) => x.id === "finish" && t[x.id]);
+    if (isOff() || !a) return;
+    const [date, hour] = now.toLocaleString("sv-SE", { timeZone: "Asia/Vladivostok" }).split(" ");
+    const h = Number(hour!.slice(0, 2)), slot = `${date} ${h >= SWEEP[1]! ? 2 : 1}`;
+    if (h < SWEEP[0]! || state.nudge === slot) return;
+    const list = (await outside()) ?? [], idle = list.filter((p) => p.status === "idle").length;
+    if (idle && !agentDesk(a).busy) await tg.send(t[a.id], `🏁 Чатов Claude открыто: ${list.length}, без дела стоят: ${idle}.\nПройти и добить недоделанное?`, [[{ label: "▶️ Добить", data: `a:go:${a.id}`, style: "success" }]]);
+    state.nudge = slot; // after the send: a failed card comes again
+    save();
+  }
+
   /** Every 15 min: what people want from him. Only cards: nothing starts until he presses. */
   async function inboxOnce() {
     if (isOff() || !d.inbox) return;
@@ -1156,6 +1208,6 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

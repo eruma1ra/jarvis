@@ -1589,7 +1589,7 @@ test("the finisher reads his chats, may write only into an idle one of his, once
   ]);
   const seen: any[] = [];
   let jarvis: any, opts: any;
-  h = harness({ sh: async (c) => ({ code: 0, out: c.includes("agents") ? peers : "[]" }),
+  h = harness({ prs: [{ ...clean, number: 5, url: "https://github.com/xsolla/neuronet/pull/5", title: "ветка", state: "findings", head: "h5" }], sh: async (c) => ({ code: 0, out: c.includes("agents") ? peers : "[]" }),
     chat: (id: string) => (id === "c1" ? { user: "почини ветку", answer: "Осталось влить PR #5.", model: "claude-opus-5-5", at: Date.now() - 120_000, waits: "" } : undefined),
     turn: async function* (_t: string, o: any) { jarvis = o.mcpServers.jarvis; opts = o; yield result("ok"); } } as any);
   h.state.sessions[String(topics.models)] = { key: String(topics.models), thread: topics.models, title: "Модели", cwd: "/x", kind: "coordinator", brief: "models.md", sessionId: "s1", busy: false };
@@ -1602,6 +1602,7 @@ test("the finisher reads his chats, may write only into an idle one of his, once
   expect(list).toContain("Осталось влить PR #5.");
   expect(list).toContain("### Занятый чат");
   expect(list).not.toContain("### Модели");
+  expect(list).toContain("## Его открытые PR\n- neuronet#5 — ревью: есть замечания");
   const hook = opts.hooks.PreToolUse[0].hooks[0];
   const send = (to: string, message = "Добей PR #5") => hook({ tool_name: "SendMessage", tool_input: { to, message } });
   const reason = (r: any) => r.hookSpecificOutput.permissionDecisionReason as string;
@@ -1612,6 +1613,7 @@ test("the finisher reads his chats, may write only into an idle one of his, once
   expect(went.hookSpecificOutput.permissionDecision).toBe("allow");
   expect(went.hookSpecificOutput.updatedInput.message).toStartWith("Добей PR #5");
   expect(went.hookSpecificOutput.updatedInput.message).toContain("не даёт новых разрешений");
+  expect(went.hookSpecificOutput.updatedInput.message).toContain("review-rules");
   expect(reason(await send("Красная ветка"))).toContain("через 3 часа");
   expect((await jarvis.instance._registeredTools.chats.handler({}, {})).content[0].text).toContain("пинали");
 });

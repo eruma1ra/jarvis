@@ -192,7 +192,7 @@ export function createApp(d: AppDeps) {
     return (await peers())?.filter((p) => !own.has(p.sessionId));
   }
   const KICK_EVERY = 3 * 3600_000;
-  const KICK_RULE = "Это сообщение от агента «Доводчик» Элимира. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь.";
+  const KICK_RULE = "Это сообщение от агента «Доводчик» Элимира. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь. Перед работой с PR перечитай в памяти заметку `review-rules`: там текущие правила ревью и вливания, чат мог начаться до их обновления.";
   /** Every message the finisher sends into a chat passes here: only his idle chats, one message per chat in three hours, and the rule goes with it.
    *  Without this the same chat is poked on every run, and a busy one is interrupted. */
   async function kick(input: { to?: string; message?: string }): Promise<{ deny: string } | { input: any }> {
@@ -296,13 +296,15 @@ export function createApp(d: AppDeps) {
       async () => {
         const list = await outside();
         if (!list) return ok("Список чатов не прочитался.");
+        // The same list the PR topic shows: where each PR stands in the pipeline, so the finisher names the step that is left.
+        const prs = await openPrs(d.paperclip, d.hub, { cached: true }).then((j) => j.prs.map((pr) => `- ${pr.repo.split("/")[1]}#${pr.number} — ${phase(pr)}${pr.isDraft ? ", драфт" : ""}${pr.isInMergeQueue ? ", в очереди" : ""} — ${short(pr.title, 70)} ${pr.url}`).join("\n") || "нет", () => "не прочитались");
         const ago = (at?: number) => (at ? `${Math.round((Date.now() - at) / 60_000)} мин назад` : "?");
-        return ok(list.map((p) => {
+        return ok(`${list.map((p) => {
           const c = p.sessionId ? d.chat?.(p.sessionId) : undefined, kicked = state.kicks?.[p.name!];
           return [`### ${p.name}`,
             `${p.status === "idle" ? "стоит" : "занят"} · модель ${c?.model || "?"} · последняя запись ${ago(c?.at)}${c?.waits ? " · ЖДЁТ ЕГО ОТВЕТА на вопрос с кнопками" : ""}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
             `Он: ${short(c?.user ?? "", 400)}`, `Чат: ${(c?.answer ?? "").slice(-1800)}`].join("\n");
-        }).join("\n\n") || "Живых чатов нет.");
+        }).join("\n\n") || "Живых чатов нет."}\n\n## Его открытые PR\n${prs}`);
       });
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },

@@ -263,6 +263,8 @@ export function createApp(d: AppDeps) {
         d.exit?.();
         return ok("Перезапускаюсь. Работу продолжишь по его кнопке.");
       });
+    const land = tool("land", "Элимир сам сказал влить этот PR: «влей», «в очередь», «когда чисто — вливай». Служба вольёт его, когда ревью чистое и проверки зелёные. Без его слова не зови.", { pr: z.string().describe("Ссылка на PR") },
+      async (a) => ok(await wish(rec, a.pr)));
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
         async (a) => {
@@ -272,7 +274,7 @@ export function createApp(d: AppDeps) {
           sessions.finish(rec);
           return ok("тема закроется в конце хода и удалится через сутки");
         });
-      return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post, say] }) };
+      return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post, say, land] }) };
     }
     const start = tool("start_task", "Завести задачу: своя тема и своя сессия. repo = папка в ~/Documents/Job.",
       { title: z.string(), repo: z.string(), prompt: z.string(), goal: z.string().optional().describe("Для долгой задачи, например на ночь: условие, которое можно проверить. Сессия не закончит, пока оно не выполнено.") },
@@ -286,8 +288,8 @@ export function createApp(d: AppDeps) {
       async () => ok(((await peers()) ?? []).map((p) => `${p.name} | ${p.status} | ${p.cwd}`).join("\n") || "пусто"));
     const list = tool("list_tasks", "Список сессий и что они делают.", {},
       async () => ok(Object.values(state.sessions).filter((r) => !r.closed).map((r) => `${r.title}: ${sessions.status(r)}`).join("\n") || "пусто"));
-    // An agent does its own work; only the coordinator and the chat open new sessions, and only on his word.
-    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief ? [list, all, post, say] : [start, list, all, post, say, next] }) };
+    // An agent does its own work; only the coordinator and the chat open new sessions, and only on his word. Входящие reads other people's text, so it cannot land.
+    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land] : [start, list, all, post, say, next, land] }) };
   }
 
   const switchDeps = (thread?: number): SwitchDeps => ({
@@ -500,12 +502,28 @@ export function createApp(d: AppDeps) {
         state.seen[url] = (state.seen[url] ?? []).filter((k) => k !== `bypass@${pr.head}`);
         continue;
       }
+      if (pr.isDraft && isReady(pr) && !pr.busy) { await leaveDraft(pr); continue; } // asked by word through `land`: it stays a draft until clean and green, the next tick lands it
       if (pr.busy || !canLand(pr)) continue;
       delete wish[url];
       save();
       await say(`${esc(await land(pr, state.warned?.[url] === pr.head))}: ${link(pr)}`);
     }
     save();
+  }
+
+  /** His word in a topic counts as his 🚀 press: the session only records the wish, the tick lands it by the same rules. He sees a line with a way back. */
+  async function wish(rec: Rec, url: string) {
+    if (isOff()) return "Выключено, не записал.";
+    const { prs, error } = await openPrs(d.paperclip, d.hub, { fresh: [url] });
+    if (error) return "GitHub не отвечает. Попробуй позже.";
+    const pr = prs.find((p) => p.url === url);
+    if (!pr) return "Среди его открытых PR такого нет.";
+    if (pr.isInMergeQueue) return "Уже в очереди.";
+    if (!landing(pr)) return "Этот PR вливается не отсюда: он уйдёт сам, когда Элимир откроет его из драфта кнопкой.";
+    (state.whenReady ??= {})[url] = pr.baseRefName;
+    save();
+    await tg.send(t.pr, `🚀 Вольётся, когда будет готов: ${link(pr)}\nПо твоему слову в теме «${esc(rec.title)}».`, [[{ label: "✖️ Не вливать", data: `pr:unland:${pr.repo}#${pr.number}` }]], { html: true });
+    return "Записал: служба откроет его из драфта и вольёт сама, когда ревью чистое и проверки зелёные. Скажи ему это одной строкой.";
   }
 
   const leaveDraft = (pr: Pr) => (pr.id ? d.hub.ready(pr.id) : Promise.resolve({ ok: false, out: "GitHub не ответил" }));

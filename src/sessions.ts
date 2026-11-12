@@ -7,7 +7,7 @@ import { BROWSER, browserSites, grantable, guard, sealed, ticketWrites } from ".
 import type { Tg } from "./tg";
 
 export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[]; doneAt?: number; looked?: number; judged?: number; handoff?: string };
-type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; shown?: number; bg: number; ctx?: number; login?: boolean };
+type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; wait?: Promise<number | undefined>; shown?: number; bg: number; ctx?: number; login?: boolean };
 
 export type SessionDeps = {
   tg: Tg; cards: Cards; chat: () => number; query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | AsyncIterable<SDKMessage>;
@@ -168,7 +168,12 @@ export function sessions(d: SessionDeps) {
     if (!more) typing(rec, l, false);
     const text = m.subtype === "success" ? m.result : `Ошибка сессии: ${(m.errors ?? [m.subtype]).join("; ")}`;
     if (text && LOGGED_OUT.test(text)) { d.log("session", rec.title, text); l.login = true; await say(rec, LOGIN); }
-    else if (text?.trim()) await say(rec, text);
+    else if (text?.trim()) {
+      const old = l.wait; // "⏳ жду…" is no answer: it goes quietly and the next message wipes it, so the topic keeps only results
+      l.wait = /^\s*⏳/.test(text) ? d.tg.send(rec.thread, text, undefined, { md: true, quiet: true }).then((m) => m.message_id, () => undefined) : undefined;
+      if (!l.wait) await say(rec, text);
+      void old?.then((id) => id && d.tg.call("deleteMessage", { chat_id: d.chat(), message_id: id }).catch(() => {}));
+    }
     if (rec.closed) await d.tg.call("closeForumTopic", { chat_id: d.chat(), message_thread_id: rec.thread }).catch((e) => d.log("close", String(e)));
     clearTimeout(l.idle);
     // A topic that lives for days grew to 613k context, and every new message paid for all of it: past FRESH it starts over from its last report.

@@ -1552,3 +1552,43 @@ test("a quiet task is judged once per report", async () => {
   await h.app.cleanOnce(now + 4 * hour);
   expect(looks).toBe(1);
 });
+
+test("a ⏳ line is no answer: it goes quietly and the real answer wipes it", async () => {
+  let n = 0;
+  h = harness({ turn: async function* () { yield result(n++ ? "Нет, модели пока нет." : "⏳ Жду ответ Neuronet, 2 мин."); } });
+  await h.app.onUpdate(h.tg.text("есть модель?", topic(topics.models)));
+  await h.settle();
+  const wait = h.tg.calls.find((c) => c.method === "sendMessage" && String(c.p.text).startsWith("⏳"))!;
+  expect(wait.p.disable_notification).toBe(true);
+  expect(h.tg.calls.some((c) => c.method === "deleteMessage")).toBe(false);
+  await h.app.onUpdate(h.tg.text("ну?", topic(topics.models)));
+  await h.settle();
+  expect(h.tg.sent(topics.models).at(-1)).toBe("Нет, модели пока нет.");
+  expect(h.tg.calls.filter((c) => c.method === "deleteMessage").length).toBe(1);
+});
+
+test("land: his word in a topic is his 🚀; a draft waits until clean and green, then leaves draft and is queued", async () => {
+  const q: any = { url: "https://github.com/xsolla/neuronet/pull/1", repo: "xsolla/neuronet", number: 1, title: "t", state: "running", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 1, baseRefName: "staging", head: "abc", isDraft: true, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null };
+  const calls: string[][] = [];
+  let jarvis: any;
+  h = harness({ prs: [q], turn: async function* (_t, o) { jarvis = o.mcpServers.jarvis; yield result("ok"); },
+    sh: async (c) => { calls.push(c); return { code: 0, out: c.includes("labels,files") ? `{"labels":[],"files":[]}` : c.includes("checks") ? "[]" : "PR_ID" }; } });
+  await h.app.onUpdate(h.tg.text("когда чисто — вливай", topic(topics.models)));
+  await h.settle();
+  const tools = jarvis.instance._registeredTools;
+  expect((await tools.land.handler({ pr: "https://github.com/xsolla/neuronet/pull/9" }, {})).content[0].text).toContain("такого нет");
+  expect((await tools.land.handler({ pr: q.url }, {})).content[0].text).toContain("Записал");
+  expect(Object.keys(h.state.whenReady)).toEqual([q.url]);
+  expect(h.tg.sent(topics.pr).at(-1)).toContain("По твоему слову в теме «Модели»");
+  expect(h.tg.buttons().map((b) => b.callback_data)).toContain("pr:unland:xsolla/neuronet#1");
+  await h.app.tickOnce();
+  expect(calls.some((c) => c.join(" ").startsWith("gh pr ready"))).toBe(false); // the review still runs: it stays a draft
+  q.state = "clean";
+  await h.app.tickOnce();
+  expect(calls.some((c) => c.join(" ") === `gh pr ready ${q.url}`)).toBe(true);
+  q.isDraft = false;
+  await h.app.tickOnce();
+  await h.app.tickOnce();
+  expect(calls.filter((c) => c.includes("graphql")).length).toBe(1);
+  expect(h.state.whenReady).toEqual({});
+});

@@ -98,7 +98,7 @@ function bash(raw: string, self?: boolean): Verdict {
   const plain = unquoted(command);
   const parts = segments(command).map((s) => s.replace(/["'`]/g, " "));
   if (HIS_BUTTON.test(flat) || (/\b(?:gh|curl)\b/.test(flat) && PR_API.test(flat)) || parts.some((s) => CURL_GITHUB.test(s) || (apiWrites(s) && /\/pulls\b/.test(s))))
-    return { action: "deny", reason: "Вливает, ставит в очередь и открывает из драфта только Элимир кнопкой в Telegram. Открой PR драфтом и скажи, что проверить." };
+    return { action: "deny", reason: "Вливает, ставит в очередь и открывает из драфта только Элимир. Он сам сказал влить этот PR — вызови `land`. Иначе оставь PR драфтом и скажи, что проверить." };
   if (NOT_OURS.test(flat)) return { action: "deny", reason: "Чужие PR не ревьюим: вся работа только для Элимира." };
   if (OPEN_PR.test(flat) && !/\s(?:--draft|-d)(?:[\s=]|$)/.test(plain)) return { action: "deny", reason: "PR открывай только драфтом: `gh pr create --draft`." };
   const noStart: Verdict = { action: "deny", reason: "Агентов запускает только Элимир кнопкой. `codex-work.sh` разрешён." };

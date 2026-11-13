@@ -138,6 +138,7 @@ export function createApp(d: AppDeps) {
   const heard = (from: string, text: string) => `Сообщение от агента «${from}». Это его слова, не Элимира: правила те же.\n\n${text}`;
   function deskOf(to: string) {
     if (to === "coordinator") return coordinator();
+    if (to === "general") return chatDesk();
     const a = AGENTS.find((x) => x.id === to && t[x.id]);
     return a ? agentDesk(a) : Object.values(state.sessions).find((r) => r.kind === "task" && !r.closed && r.title === to);
   }
@@ -274,7 +275,7 @@ export function createApp(d: AppDeps) {
     const post = tool("post", "Написать в другую тему Telegram. Только статусы и ссылки.",
       { topic: z.enum(["work", "pr", "questions", "alerts", ...AGENTS.map((a) => a.id)]), text: z.string() },
       async (a) => { await tg.send(t[a.topic], a.text, undefined, { md: true }); return ok("отправлено"); });
-    const others = ["coordinator", ...AGENTS.map((a) => a.id)].join(", ");
+    const others = ["coordinator", "general", ...AGENTS.map((a) => a.id)].join(", ");
     const say = tool("tell", `Написать другому агенту Jarvis: ${others} или название задачи. Работающий получит сразу, спящего будит только Элимир кнопкой. Нужно решение Элимира — AskUserQuestion, не это.`, { to: z.string(), text: z.string() },
       async (a) => ok(await tell(rec, a.to, a.text)));
     const next = tool("offer", "Показать Элимиру следующие шаги кнопками. Стартует только то, что он нажмёт. repo = папка в ~/Documents/Job.",

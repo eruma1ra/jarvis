@@ -163,6 +163,7 @@ const KEY = /\b[A-Za-z][A-Za-z0-9]+-\d+\b/g; // branches and folders carry the k
 const REPO_WRITE = new RegExp(String.raw`\bgit(?:\s+-\S+(?:\s+\S+)?)*\s+(?:push|commit)\b|\bgh${FLAGS}\s+pr${FLAGS}\s+(?:create|new|edit)\b|\bcommitter\b`);
 /** Ticket keys a call would change. Reading a ticket he works on harms nothing, so reads return none. */
 export function ticketWrites(tool: string, input: any): string[] {
+  if (/^(slack_\w+|neuronet_slack|send_email|gmail_send\w*)$/.test(tool.split("__").pop()!)) return []; // a message only names a ticket; its own card guards the send
   if (guard(tool, input).action !== "card" && !REPO_WRITE.test(String(input?.command ?? ""))) return [];
   return [...new Set((JSON.stringify(input ?? {}).replace(/\\[nrt]/g, " ").match(KEY) ?? []).map((k) => k.toUpperCase()))];
 }

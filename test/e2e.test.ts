@@ -1065,6 +1065,7 @@ test("the bus: a running agent hears at once, a sleeping one waits for his press
   for (let i = 0; i < 5; i++) await h.app.tell(worker, "coordinator", `ещё ${i}`);
   expect(await h.app.tell(worker, "coordinator", "и ещё")).toContain("ждёт кнопку");
   expect(await h.app.tell(worker, "nobody", "x")).toContain("Нет такого");
+  expect(await h.app.tell(worker, "general", "x")).toContain("ждёт кнопку"); // Основной is reachable
   go();
   await h.settle();
   expect(said[1]).toContain("Сообщение от агента «Задача»");

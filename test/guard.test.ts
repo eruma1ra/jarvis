@@ -213,4 +213,5 @@ test("the lock sees every write form and every spelling of a key", () => {
   expect(w("git log --oneline XEN-7")).toEqual([]);
   expect(ticketWrites("mcp__x__transitionJiraIssue", { issueIdOrKey: "xen-7" })).toEqual(["XEN-7"]);
   expect(ticketWrites("mcp__neuronet__neuronet_atlassian", { action: "get", issueKey: "XEN-7" })).toEqual([]);
+  expect(ticketWrites("mcp__x__slack_send_message", { text: "IEO-4586" })).toEqual([]);
 });

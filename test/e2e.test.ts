@@ -54,7 +54,7 @@ test("a fixed topic answers in itself", async () => {
   expect(h.tg.sent(topics.work)).toEqual([]);
 });
 
-test("AskUserQuestion: the card waits in Вопросы with the session's name and a way back, a press answers, the card shows the choice", async () => {
+test("AskUserQuestion: the card waits in the session's own topic with its name, a press answers, the card shows the choice", async () => {
   const seen: any[] = [];
   h = harness({ turn: async function* (_t, o) {
     const input = { questions: [{ question: "Какой?", options: [{ label: "A" }, { label: "B" }] }] };
@@ -64,9 +64,9 @@ test("AskUserQuestion: the card waits in Вопросы with the session's name 
   await h.app.onUpdate(h.tg.text("спроси", topic(topics.work)));
   await h.settle();
   const b = h.tg.buttons();
-  expect(b.map((x) => x.text)).toEqual(["A", "B", "💬 Тема"]);
-  expect(h.tg.sent(topics.questions).at(-1)).toContain("Работа");
-  expect(h.tg.sent(topics.work).at(-1)).toContain("Жду твоё решение");
+  expect(b.map((x) => x.text)).toEqual(["A", "B"]);
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Работа"); // his word 11-14: the button shows in the chat he writes to
+  expect(h.tg.sent(topics.questions)).toEqual([]);
   expect(new TextEncoder().encode(b[0].callback_data).length).toBeLessThan(64);
   await h.app.onUpdate(h.tg.press(b[1].callback_data));
   await h.settle();
@@ -86,7 +86,7 @@ test("a text reply answers the waiting question", async () => {
   } });
   await h.app.onUpdate(h.tg.text("спроси", topic(topics.work)));
   await h.settle();
-  await h.app.onUpdate(h.tg.text("свой вариант", topic(topics.questions)));
+  await h.app.onUpdate(h.tg.text("свой вариант", topic(topics.work)));
   await h.settle();
   expect(seen[0].updatedInput.answers).toEqual({ "Что?": "свой вариант" });
   expect(h.q.started.length).toBe(1);
@@ -104,10 +104,10 @@ test("guard: denies, and a send in his name waits for the press", async () => {
   await h.app.onUpdate(h.tg.text("шли", topic(topics.work)));
   await h.settle();
   expect(seen[0].hookSpecificOutput.permissionDecision).toBe("deny");
-  expect(h.tg.sent(topics.questions).at(-1)).toContain("Куда: C1");
-  expect(h.tg.sent(topics.questions).at(-1)).toContain("текст");
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Куда: C1");
+  expect(h.tg.sent(topics.work).at(-1)).toContain("текст");
   const b = h.tg.buttons();
-  expect(b.map((x) => x.text)).toEqual(["✅ Разрешить", "⛔ Запретить", "💬 Тема"]);
+  expect(b.map((x) => x.text)).toEqual(["✅ Разрешить", "⛔ Запретить"]);
   await h.app.onUpdate(h.tg.press(b[1].callback_data));
   await h.settle();
   expect(seen[1].hookSpecificOutput.permissionDecision).toBe("deny");
@@ -174,6 +174,17 @@ test("boot: /off from the backlog lands before anything starts", async () => {
   expect(h.state.off).not.toBeNull();
   expect(h.q.started.length).toBe(0);
   expect(h.tg.sent(topics.work).at(-1)).toBe("Выключено. /on включает.");
+});
+
+test("boot: the session that asked for the restart goes on by itself, the others wait for ▶️", async () => {
+  const busy = (k: number, title: string) => ({ key: String(k), thread: k, title, cwd: "/x", kind: "coordinator" as const, busy: true, sessionId: `s${k}` });
+  h = harness({ state: { resume: String(topics.infra), sessions: { [topics.work]: busy(topics.work, "Работа"), [topics.infra]: busy(topics.infra, "Инфра") } } as any });
+  await h.app.boot();
+  await h.settle();
+  expect(h.q.started.length).toBe(1);
+  expect(h.q.started[0].resume).toBe(`s${topics.infra}`);
+  expect(h.tg.sent(topics.work).at(-1)).toContain("перезапустилась");
+  expect(h.state.resume).toBeUndefined();
 });
 
 test("boot: an interrupted session waits for his ▶️, then resumes by id", async () => {
@@ -380,7 +391,7 @@ test("Основной is a plain chat with Jarvis: the answer comes here, in th
   expect(h.tg.sent(topics.work).length).toBe(0);
 });
 
-test("only the chat may change the service, and new code runs only after tests and his press", async () => {
+test("every topic changes the service on his word (his word 11-14), and has restart", async () => {
   const seen: any[] = [];
   const calls: string[][] = [];
   let exits = 0, red = false;
@@ -392,7 +403,7 @@ test("only the chat may change the service, and new code runs only after tests a
   await h.settle();
   await h.app.onUpdate(h.tg.text("поменяй"));
   await h.settle();
-  expect(seen[0].hookSpecificOutput.permissionDecision).toBe("deny");
+  expect(seen[0]).toEqual({});
   expect(seen[1]).toEqual({});
   const tools = h.q.started.at(-1).mcpServers.jarvis.instance?._registeredTools ?? h.q.started.at(-1).mcpServers.jarvis.instance?.tools;
   expect(tools ? Object.keys(tools) : ["restart"]).toContain("restart");
@@ -432,8 +443,8 @@ test("a hook's ask becomes his card: allowed only on ✅, the command and reason
   } });
   await h.app.onUpdate(h.tg.text("закрой", topic(topics.work)));
   await h.settle();
-  expect(h.tg.sent(topics.questions).at(-1)).toContain("Скрипт переводит статус");
-  expect(h.tg.sent(topics.questions).at(-1)).toContain("jira-done.sh IEO-1 x");
+  expect(h.tg.sent(topics.work).at(-1)).toContain("Скрипт переводит статус");
+  expect(h.tg.sent(topics.work).at(-1)).toContain("jira-done.sh IEO-1 x");
   await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
   await h.settle();
   await h.app.onUpdate(h.tg.press(h.tg.buttons()[1].callback_data));
@@ -1047,7 +1058,7 @@ test("a voice note reaches the agent as his words, he sees what was heard, words
   expect(said.length).toBe(2); // the two heard notes; an empty one and a word go to no agent
 });
 
-test("the bus: a running agent hears at once, a sleeping one waits for his press, and a circle of agents stops", async () => {
+test("the bus: an agent hears at once, asleep or not, and a circle of agents stops on a card in the sender's topic", async () => {
   let go = () => {};
   const hold = new Promise<void>((r) => (go = r));
   const said: string[] = [];
@@ -1056,16 +1067,14 @@ test("the bus: a running agent hears at once, a sleeping one waits for his press
   await Bun.sleep(10);
   const worker: any = { key: "9", title: "Задача", kind: "task", busy: true };
   expect(await h.app.tell(worker, "coordinator", "готово")).toBe("Доставлено.");
-  expect(await h.app.tell(worker, "tickets", "глянь XEN-1")).toContain("ждёт кнопку");
-  expect(h.q.started.length).toBe(1);
-  expect(h.tg.sent(topics.questions).at(-1)).toContain("Задача → Jira");
-  await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
+  expect(await h.app.tell(worker, "tickets", "глянь XEN-1")).toBe("Доставлено.");
   await Bun.sleep(10);
-  expect(h.q.started.length).toBe(2); // his press wakes it
-  for (let i = 0; i < 5; i++) await h.app.tell(worker, "coordinator", `ещё ${i}`);
+  expect(h.q.started.length).toBe(2); // a sleeping agent wakes at once
+  for (let i = 0; i < 4; i++) await h.app.tell(worker, "coordinator", `ещё ${i}`);
   expect(await h.app.tell(worker, "coordinator", "и ещё")).toContain("ждёт кнопку");
+  expect(h.tg.sent(topics.questions)).toEqual([]);
   expect(await h.app.tell(worker, "nobody", "x")).toContain("Нет такого");
-  expect(await h.app.tell(worker, "general", "x")).toContain("ждёт кнопку"); // Основной is reachable
+  expect(await h.app.tell(worker, "general", "x")).toBe("Доставлено."); // Основной is reachable
   go();
   await h.settle();
   expect(said[1]).toContain("Сообщение от агента «Задача»");
@@ -1101,15 +1110,16 @@ test("the browser: one yes per internal site for the task, every click on a site
   } });
   await h.app.onUpdate(h.tg.text("открой", topic(topics.work)));
   await h.settle();
-  expect(h.tg.sent(topics.questions).at(-1)).toContain("разрешит этот сайт");
+  const cards = () => h.tg.sent(topics.work).filter((x) => x.includes("Куда:"));
+  expect(cards().at(-1)).toContain("разрешит этот сайт");
   await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
   await h.settle();
-  expect(h.tg.sent(topics.questions).at(-1)).toContain("xsolla.slack.com");
-  expect(h.tg.sent(topics.questions).at(-1)).not.toContain("разрешит этот сайт");
+  expect(cards().at(-1)).toContain("xsolla.slack.com");
+  expect(cards().at(-1)).not.toContain("разрешит этот сайт");
   await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
   await h.settle();
   expect(seen.length).toBe(3);
-  expect(h.tg.calls.filter((c) => c.method === "sendMessage" && c.p.message_thread_id === topics.questions).length).toBe(2);
+  expect(cards().length).toBe(2);
 });
 
 test("Входящие: the first read only remembers, a new item is one line and a place in the list, and the agent gets a link, not the text", async () => {
@@ -1156,7 +1166,7 @@ test("a comment by someone else on a ticket that moved joins Входящие", 
 });
 
 
-test("a session that waits for his press stops typing, says so in its topic, and takes his words there as the answer", async () => {
+test("a session that waits for his press stops typing, shows the card in its own topic, and takes his words there as the answer", async () => {
   const seen: any[] = [];
   h = harness({ turn: async function* (_t, o) {
     seen.push(await o.hooks.PreToolUse[0].hooks[0]({ tool_name: "mcp__s__slack_send_message", tool_input: { channel_id: "C1", message: "x" } }));
@@ -1166,9 +1176,8 @@ test("a session that waits for his press stops typing, says so in its topic, and
   await h.settle();
   const typed = () => h.tg.calls.filter((c) => c.method === "sendChatAction").length;
   const n = typed();
-  expect(h.tg.sent(topics.pr).at(-1)).toContain("Жду твоё решение");
-  const note = h.tg.calls.filter((c) => c.p.message_thread_id === topics.pr && c.method === "sendMessage").at(-1);
-  expect(JSON.stringify(note.p.reply_markup)).toContain(`/${topics.questions}/`);
+  expect(h.tg.sent(topics.pr).at(-1)).toContain("Куда: C1");
+  expect(h.tg.sent(topics.questions)).toEqual([]);
   await Bun.sleep(30);
   expect(typed()).toBe(n);
   await h.app.onUpdate(h.tg.text("не шли, сначала покажи текст", topic(topics.pr)));
@@ -1176,7 +1185,6 @@ test("a session that waits for his press stops typing, says so in its topic, and
   expect(seen[0].hookSpecificOutput.permissionDecision).toBe("deny");
   expect(seen[0].hookSpecificOutput.permissionDecisionReason).toContain("не шли, сначала покажи текст");
   expect(h.q.started.length).toBe(1);
-  expect(h.tg.calls.some((c) => c.method === "deleteMessage")).toBe(true);
   expect(h.tg.sent(topics.pr).at(-1)).toContain("ок");
 });
 
@@ -1261,7 +1269,7 @@ test("the agents list: who works, why, on which model; a model is his choice per
   hang = false;
 });
 
-test("the look at the agents: twice a day, a card only with something to change, and nothing changes until he presses", async () => {
+test("the look at the agents: twice a day, and the fixes go to Основной at once (his word 11-14)", async () => {
   const looks: number[] = [];
   let fixes = [{ agent: "PR", problem: "спрашивает лишнее", fix: "убрать вопрос", file: "brief/worker.md" }];
   h = harness({ reflect: async (_r: any, since: number) => { looks.push(since); return fixes; } } as any);
@@ -1272,15 +1280,9 @@ test("the look at the agents: twice a day, a card only with something to change,
   await h.app.reflectOnce(later);
   expect(looks.length).toBe(1);
   expect(h.tg.sent(topics.infra).at(-1)).toContain("спрашивает лишнее");
-  expect(h.q.started.length).toBe(0);
-  const go = h.tg.buttons()[0].callback_data;
-  await h.app.onUpdate(h.tg.press(go));
-  await h.settle();
-  expect(h.tg.sent(undefined).at(-1)).toContain("убрать вопрос");
-  expect(h.q.started.at(-1).cwd).toBe(h.state.sessions.general.cwd);
-  await h.app.onUpdate(h.tg.press(go));
   await h.settle();
   expect(h.q.started.length).toBe(1);
+  expect(h.q.started.at(-1).cwd).toBe(h.state.sessions.general.cwd);
   fixes = [];
   const n = h.tg.sent(topics.infra).length;
   await h.app.reflectOnce(evening);

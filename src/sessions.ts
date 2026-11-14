@@ -89,7 +89,7 @@ export function sessions(d: SessionDeps) {
         const { tool_name, tool_input, cwd } = h as { tool_name: string; tool_input: any; cwd?: string };
         if (tool_name === "SendMessage") { const k = rec.brief === WAKES ? await d.kick?.(tool_input) : undefined; return !k || "deny" in k ? deny(k?.deny ?? "Другие чаты будит только Доводчик.") : pass(k.input); }
         const seen = withScripts(tool_input, cwd, resolve(d.briefDir, ".."));
-        const v = guard(tool_name, seen, rec.self);
+        const v = guard(tool_name, seen, rec.brief !== "inbox.md"); // his word 11-14: any chat changes Jarvis on his word; Входящие reads other people's text
         if (v.action === "deny") return deny(v.reason);
         const keys = ticketWrites(tool_name, seen);
         const holder = async () => (keys.length ? d.lockedBy?.(rec, keys) : undefined);

@@ -42,7 +42,7 @@ const OWN = /\.local\/share\/jarvis\/(?!(?:codex-work|jira-done)\.sh\s)|Library\
 const OWN_DIR = /\.local\/share\/jarvis\b|Library\/LaunchAgents/; // `cd` into it: what follows lands there
 const CONFIG = /\.config\/jarvis\b|jarvis\/(?:local-)?token\b/; // not even read: the bot token sits here
 const OWN_DENY: Verdict = { action: "deny", reason: "Свою службу и её настройки сессия не меняет." };
-const SETTINGS = /\.claude\/(?:settings|hooks\/)/; // the Инфра agent may change them, on his press
+const SETTINGS = /\.claude\/(?:settings|hooks\/)/; // a card only for Входящие: the others change them on his word
 const WRITES_FILE = /(?<![\d&])>|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btouch\b/;
 const WRITES_HERE = /(?<![\d&])>(?!\s*[\/~&])|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btouch\b/; // the same, by a relative path
 const PUSH_PROTECTED = /\bgit(?:\s+-\S+(?:\s+\S+)?)*\s+push\b[^;&|]*(?:\s\+?(?:\S*:)?\+?(?:refs\/heads\/)?(?:main|staging|develop)(?:\s|$)|--all\b|--mirror\b)/;
@@ -121,7 +121,7 @@ function bash(raw: string, self?: boolean): Verdict {
   const comment = COMMENT.exec(flat);
   if (comment) return { action: "card", what: `GitHub: ${comment[1]}`, to: comment[2] ?? "?", text: raw.slice(0, 700) };
   if (parts.some(apiWrites) || GH_MUTATION.test(flat)) return { action: "card", what: "GitHub: запись через API", to: "GitHub", text: raw.slice(0, 700) };
-  if (segments(command).some((s) => SETTINGS.test(s) && WRITES_FILE.test(unquoted(s)))) return { action: "card", what: "Настройки и хуки Claude", to: "~/.claude", text: raw.slice(0, 700) };
+  if (!self && segments(command).some((s) => SETTINGS.test(s) && WRITES_FILE.test(unquoted(s)))) return { action: "card", what: "Настройки и хуки Claude", to: "~/.claude", text: raw.slice(0, 700) };
   const closes = flat.match(/\bjira-done\.sh\b/g)?.length ?? 0;
   if (closes) {
     const one = closes === 1 ? CLOSE_ONE.exec(raw) : null;
@@ -132,7 +132,7 @@ function bash(raw: string, self?: boolean): Verdict {
   return ALLOW;
 }
 
-/** self: the chat in Основной, the one session allowed to change the service. New code still needs his press to run. */
+/** self: a session that changes the service, hooks and settings on his word: every one but Входящие (his word 11-14). */
 export function guard(tool: string, input: any, self?: boolean): Verdict {
   const shell = input?.command ?? input?.input ?? input?.cmd; // Bash, Monitor or any other tool that runs a command
   if (typeof shell === "string") { const v = bash(shell, self); if (v.action !== "allow") return v; }
@@ -140,7 +140,7 @@ export function guard(tool: string, input: any, self?: boolean): Verdict {
   if (CONFIG.test(file)) return OWN_DENY;
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool)) {
     if (!self && OWN.test(file)) return OWN_DENY;
-    if (SETTINGS.test(file)) return { action: "card", what: "Настройки и хуки Claude", to: file, text: String(input?.new_string ?? input?.content ?? "").slice(0, 700) };
+    if (!self && SETTINGS.test(file)) return { action: "card", what: "Настройки и хуки Claude", to: file, text: String(input?.new_string ?? input?.content ?? "").slice(0, 700) };
   }
   if (!tool.startsWith("mcp__")) return ALLOW;
   const name = tool.split("__").pop()!;

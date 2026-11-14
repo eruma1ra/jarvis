@@ -18,7 +18,7 @@ import type { Tg } from "./tg";
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; keyboards?: Record<string, string> };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -131,7 +131,7 @@ export function createApp(d: AppDeps) {
   const sessions = makeSessions({
     tg, cards, chat, query: d.query, recs: () => state.sessions, save, env: d.env, claudePath: d.claudePath,
     model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, kick, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot, signedOut: () => !!state.loggedOut,
-    door: (rec) => (rec.self ? { thread: rec.thread } : { thread: t.questions, ...(rec.thread ? { link: topicUrl(rec.thread) } : {}), at: (msg) => `${topicUrl(t.questions)}/${msg}` }),
+    door: (rec) => ({ thread: rec.thread }), // his word 11-14: the button shows in the chat he writes to, not in another topic
   });
 
   /** The bus between agents: a running agent gets the message at once, a sleeping one only on his press. A message never starts work by itself. */
@@ -149,12 +149,12 @@ export function createApp(d: AppDeps) {
     if (isOff()) return "Выключено.";
     const pair = `${from.key}>${target.key}`, n = (hops.get(pair) ?? 0) + 1;
     hops.set(pair, n);
-    if (target.busy && n <= HOPS) { sessions.send(target, heard(from.title, text)); return "Доставлено."; }
+    if (n <= HOPS) { sessions.send(target, heard(from.title, text)); return "Доставлено."; }
     const id = Date.now().toString(36);
     (state.bus ??= {})[id] = { from: from.title, to, text };
     save();
-    await tg.send(t.questions, `${from.title} → ${target.title}\n\n${text}`, [[{ label: "▶️ Передать", data: `b:go:${id}`, style: "success" }, { label: "🚫 Не надо", data: `b:skip:${id}` }]]);
-    return "Агент спит: сообщение ждёт кнопку Элимира.";
+    await tg.send(from.thread, `${from.title} → ${target.title}\n\n${text}`, [[{ label: "▶️ Передать", data: `b:go:${id}`, style: "success" }, { label: "🚫 Не надо", data: `b:skip:${id}` }]]);
+    return "Много сообщений подряд: следующее ждёт кнопку Элимира.";
   }
   /** The next steps, as buttons: nothing starts until he presses one. */
   async function offer(steps: Step[]) {
@@ -280,7 +280,7 @@ export function createApp(d: AppDeps) {
       async (a) => ok(await tell(rec, a.to, a.text)));
     const next = tool("offer", "Показать Элимиру следующие шаги кнопками. Стартует только то, что он нажмёт. repo = папка в ~/Documents/Job.",
       { steps: z.array(z.object({ title: z.string(), repo: z.string(), prompt: z.string() })).min(1).max(8) }, async (a) => ok(await offer(a.steps)));
-    const restart = tool("restart", "Новый код заработает после перезапуска службы. Сначала закоммить. Элимир увидит карточку и решит сам.", { why: z.string() },
+    const restart = tool("restart", "Новый код заработает после перезапуска службы. Сначала закоммить. Работают другие агенты — Элимир увидит карточку, иначе перезапуск сразу. После него ты продолжишь сам.", { why: z.string() },
       async (a) => {
         const test = await d.sh(["bun", "test", "--cwd", root]);
         if (test.code !== 0) return ok(`Тесты красные, перезапуск отменён:\n${test.out.slice(-1500)}`);
@@ -288,9 +288,12 @@ export function createApp(d: AppDeps) {
         const [log, files, dirty] = [await git("log", "--oneline", `${d.booted}..HEAD`), await git("diff", "--stat", `${d.booted}..HEAD`), await git("status", "--short")];
         if (dirty) return ok(`Есть незакоммиченное, сначала закоммить:\n${dirty}`);
         const warn = FUSES.test(files) ? "\n\n⚠️ Меняются предохранители: посмотри глазами." : "";
-        if (!(await cards.approve(rec.thread, `Перезапустить службу с новым кодом?\n${a.why}\n\n${log || "нет новых коммитов"}${warn}`)).yes) return ok("Элимир не разрешил перезапуск.");
+        const others = Object.values(state.sessions).filter((r) => r.busy && r !== rec).map((r) => r.title);
+        if (others.length && !(await cards.approve(rec.thread, `Перезапустить службу с новым кодом? Прервётся работа: ${others.join(", ")}.\n${a.why}\n\n${log || "нет новых коммитов"}${warn}`)).yes) return ok("Элимир не разрешил перезапуск.");
+        state.resume = rec.key; // this session goes on by itself after the restart
+        save();
         d.exit?.();
-        return ok("Перезапускаюсь. Работу продолжишь по его кнопке.");
+        return ok("Перезапускаюсь. После перезапуска продолжишь сам: проверь, что правка работает.");
       });
     const land = tool("land", "Элимир сам сказал влить этот PR: «влей», «в очередь», «когда чисто — вливай». Служба вольёт его, когда ревью чистое и проверки зелёные. Без его слова не зови.", { pr: z.string().describe("Ссылка на PR") },
       async (a) => ok(await wish(rec, a.pr)));
@@ -317,7 +320,7 @@ export function createApp(d: AppDeps) {
           sessions.finish(rec);
           return ok("тема закроется в конце хода и удалится через сутки");
         });
-      return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post, say, land] }) };
+      return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post, say, land, restart] }) };
     }
     const start = tool("start_task", "Завести задачу: своя тема и своя сессия. repo = папка в ~/Documents/Job.",
       { title: z.string(), repo: z.string(), prompt: z.string(), goal: z.string().optional().describe("Для долгой задачи, например на ночь: условие, которое можно проверить. Сессия не закончит, пока оно не выполнено.") },
@@ -332,7 +335,7 @@ export function createApp(d: AppDeps) {
     const list = tool("list_tasks", "Список сессий и что они делают.", {},
       async () => ok(Object.values(state.sessions).filter((r) => !r.closed).map((r) => `${r.title}: ${sessions.status(r)}`).join("\n") || "пусто"));
     // An agent does its own work; only the coordinator and the chat open new sessions, and only on his word. Входящие reads other people's text, so it cannot land.
-    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "finish.md" ? [list, all, post, say, chats] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land] : [start, list, all, post, say, next, land] }) };
+    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "finish.md" ? [list, all, post, say, chats] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land, restart] : [start, list, all, post, say, next, land, restart] }) };
   }
 
   const switchDeps = (thread?: number): SwitchDeps => ({
@@ -1102,10 +1105,9 @@ export function createApp(d: AppDeps) {
     const fixes = await d.reflect(Object.values(state.sessions).filter((r) => r.sessionId), since);
     log("reflect: fixes", fixes.length);
     if (!fixes.length) return;
-    const id = now.getTime().toString(36);
-    (state.fixes ??= {})[id] = fixes;
-    save();
-    await tg.send(t.infra, `🪞 <b>Как работали агенты</b>\n${fixes.map((f, i) => `${i + 1}. <b>${esc(f.agent)}</b>: ${esc(f.problem)}\n→ ${esc(f.fix)}`).join("\n")}`, [[{ label: "▶️ Улучшить", data: `f:go:${id}`, style: "success" }, { label: "🚫 Не надо", data: `f:skip:${id}` }]], { html: true });
+    // his word 11-14: agents improve themselves, no press
+    sessions.send(chatDesk(), `Улучши агентов этими правками сам, не спрашивая. Брифы, общие правила и код службы правь, предохранители только если правка прямо про них. Тест, коммит, \`restart\`.\n\n${fixes.map((f) => `${f.agent}: ${f.problem} Правка: ${f.fix} (${f.file})`).join("\n")}`);
+    await tg.send(t.infra, `🪞 <b>Агенты улучшают себя</b>\n${fixes.map((f, i) => `${i + 1}. <b>${esc(f.agent)}</b>: ${esc(f.problem)}\n→ ${esc(f.fix)}`).join("\n")}`, undefined, { html: true, quiet: true });
   }
 
   /** Hourly: what alert-watch still holds open goes to topic Алерты, once per signature. */
@@ -1193,8 +1195,11 @@ export function createApp(d: AppDeps) {
       save();
     }
     // A restart stops work, and nothing restarts it without his press.
+    const resume = state.resume;
+    delete state.resume;
     for (const r of Object.values(state.sessions).filter((x) => x.busy && !x.closed)) {
       r.busy = false;
+      if (r.key === resume && !isOff()) { sessions.send(r, "Служба перезапустилась с твоим новым кодом. Проверь, что правка работает, и закончи ход итогом."); continue; }
       await tg.send(r.thread, "Служба перезапустилась посреди работы.", [[{ label: "▶️ Продолжить", data: `s:${r.key}`, style: "success" }]]);
     }
     save();

@@ -75,7 +75,8 @@ export function neuronetProxy(log: (...a: unknown[]) => void, o: Opts = {}) {
     catch (e) { res = json(599, String(e)); }
     if (!DOWN(res.status)) return res;
     downUntil = Date.now() + coolMs;
-    log("model", `подписка не ответила (${res.status}), ${coolMs / 60_000} мин через Neuronet:`, (await res.text()).slice(0, 200));
+    const who = new Bun.CryptoHasher("sha256").update(req.headers.get("authorization") ?? "").digest("hex").slice(0, 8); // which login, without the secret
+    log("model", `подписка не ответила (${res.status}, вход ${who}, ${path}), ${coolMs / 60_000} мин через Neuronet:`, (await res.text()).slice(0, 200));
     return undefined;
   }
 

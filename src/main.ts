@@ -10,6 +10,7 @@ import { createApp, newState, type Config, type State, type Topics } from "./app
 import { cronCallAllowed } from "./guard";
 import { github } from "./github";
 import { serve } from "./http";
+import { NEURONET_PORT, neuronetProxy } from "./neuronet";
 import { parseGithub, parseMail, slackItems, type Item } from "./inbox";
 import { TICKET_FIELDS, parseTickets } from "./jira";
 import { cloudId, cloudResult } from "./cloud";
@@ -64,8 +65,11 @@ const spare = () => (existsSync(CLAUDE_TOKEN) ? readFileSync(CLAUDE_TOKEN, "utf8
 function env(cfg: Config, useSpare = onSpare) {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|ANTHROPIC)/.test(k)) out[k] = v;
+  const dir = cfg.claudeConfigDir ? { CLAUDE_CONFIG_DIR: cfg.claudeConfigDir } : {};
+  // The model through Neuronet Desktop (src/neuronet.ts): the key here is a placeholder, the local proxy puts the desktop token in.
+  if (cfg.neuronet) return { ...out, PATH, ...dir, ANTHROPIC_BASE_URL: `http://127.0.0.1:${NEURONET_PORT}`, ANTHROPIC_API_KEY: "neuronet-desktop" };
   const token = useSpare ? spare() : "";
-  return { ...out, PATH, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}), ...(cfg.claudeConfigDir ? { CLAUDE_CONFIG_DIR: cfg.claudeConfigDir } : {}) };
+  return { ...out, PATH, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}), ...dir };
 }
 
 /** A one-word answer from Haiku: the only proof the login works (`claude auth status` trusts any token). Bad network = not yet. */
@@ -426,6 +430,7 @@ async function run() {
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
+  if (cfg.neuronet) neuronetProxy(log);
   serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} } }, localToken());
   await app.boot();
   log("jarvis запущен");

@@ -1,12 +1,17 @@
-// The model through Neuronet Desktop: every Claude run of Jarvis talks to 127.0.0.1:<port>, and this forwards to the desktop
-// gateway's model proxy (Clean mode) with the person's desktop token, so the spend goes to Neuronet, not the Claude subscription.
-// The proxy takes only what its price table prices: Claude Code's other betas and the body fields behind them are cut here.
+// The model with a spare road: every Claude run of Jarvis talks to 127.0.0.1:<port>. A request goes first to Anthropic as it came,
+// on his own Claude login (the subscription). When the subscription does not answer (refused, limit, down), the request and the
+// next ones for COOL_MS go to the Neuronet Desktop gateway's model proxy (Clean mode) with his desktop token instead.
+// That proxy takes only what its price table prices: Claude Code's other betas and the body fields behind them are cut there.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const NEURONET_PORT = 3213;
 const UPSTREAM = "https://desktop.neuronet.xsolla.com/v1/desktop/model-proxy";
+const ANTHROPIC = "https://api.anthropic.com";
+const COOL_MS = 10 * 60_000;
+/** Anthropic answers that mean "the subscription is not here now", not "this request is wrong". */
+const DOWN = (status: number) => status === 401 || status === 403 || status === 429 || status >= 500;
 const BETAS = new Set(["interleaved-thinking-2025-05-14"]);
 const APP_DIRS = ["com.xsolla.neuronet.desktop.beta", "com.xsolla.neuronet.desktop"].map((d) => join(homedir(), "Library/Application Support", d, "neuronet/auth.json"));
 
@@ -32,6 +37,17 @@ export function cleanBody(body: any) {
   delete body.context_management;
   delete body.output_config;
   for (const m of body.messages ?? []) delete m.output_config;
+  // Tools added mid-talk (claude.ai connectors on his login) come as content blocks only Anthropic takes: into `tools` they go.
+  const names = new Set((body.tools ?? []).map((t: any) => t.name));
+  for (const m of body.messages ?? []) {
+    if (!Array.isArray(m.content)) continue;
+    for (const c of m.content) {
+      const def = c.type === "tool_addition" ? c.tool?.definition : undefined;
+      if (def?.name && !names.has(def.name)) { names.add(def.name); (body.tools ??= []).push(def); }
+    }
+    m.content = m.content.filter((c: any) => c.type !== "tool_addition" && c.type !== "tool_removal");
+    if (!m.content.length) m.content = [{ type: "text", text: "." }];
+  }
   if (body.thinking?.display && !["summarized", "omitted"].includes(body.thinking.display)) body.thinking.display = "summarized"; // Vertex takes only these two
   for (const t of body.tools ?? []) { delete t.defer_loading; delete t.input_examples; delete t.allowed_callers; }
   return body;
@@ -39,24 +55,55 @@ export function cleanBody(body: any) {
 
 const json = (status: number, message: string) => Response.json({ type: "error", error: { type: "api_error", message } }, { status });
 
-export function neuronetProxy(log: (...a: unknown[]) => void, port = NEURONET_PORT, upstream = UPSTREAM, token = () => desktopToken()) {
+function answer(res: Response) {
+  const out = new Headers({ "content-type": res.headers.get("content-type") ?? "application/json" });
+  for (const h of ["retry-after", "x-should-retry", "request-id"]) { const v = res.headers.get(h); if (v) out.set(h, v); }
+  return new Response(res.body, { status: res.status, headers: out });
+}
+
+type Opts = { port?: number; upstream?: string; anthropic?: string; token?: () => string; coolMs?: number };
+
+export function neuronetProxy(log: (...a: unknown[]) => void, o: Opts = {}) {
+  const { port = NEURONET_PORT, upstream = UPSTREAM, anthropic = ANTHROPIC, token = () => desktopToken(), coolMs = COOL_MS } = o;
+  let downUntil = 0;
+
+  async function viaAnthropic(req: Request, path: string, body: string): Promise<Response | undefined> {
+    const headers = new Headers(req.headers);
+    for (const h of ["host", "content-length", "connection", "accept-encoding"]) headers.delete(h);
+    let res: Response;
+    try { res = await fetch(anthropic + path, { method: "POST", headers, body }); }
+    catch (e) { res = json(599, String(e)); }
+    if (!DOWN(res.status)) return res;
+    downUntil = Date.now() + coolMs;
+    log("model", `подписка не ответила (${res.status}), ${coolMs / 60_000} мин через Neuronet:`, (await res.text()).slice(0, 200));
+    return undefined;
+  }
+
+  async function viaNeuronet(req: Request, path: string, body: string) {
+    let key: string;
+    try { key = token(); } catch (e) { log("neuronet", String(e)); return json(401, String(e)); }
+    const headers = new Headers({ "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" });
+    const betas = keepBetas(req.headers.get("anthropic-beta"));
+    if (betas) headers.set("anthropic-beta", betas);
+    const accept = req.headers.get("accept");
+    if (accept) headers.set("accept", accept);
+    try {
+      const res = await fetch(upstream + path, { method: "POST", headers, body: JSON.stringify(cleanBody(JSON.parse(body))) });
+      if (!res.ok && res.status !== 429) log("neuronet", res.status, (await res.clone().text()).slice(0, 300));
+      return res;
+    } catch (e) { log("neuronet", String(e)); return json(529, String(e)); } // Claude Code retries a 529
+  }
+
   return Bun.serve({
     hostname: "127.0.0.1", port, idleTimeout: 0,
     async fetch(req) {
       const url = new URL(req.url);
       if (req.method !== "POST" || !url.pathname.startsWith("/v1/messages")) return Response.json({}); // Claude Code's side calls
-      let key: string;
-      try { key = token(); } catch (e) { log("neuronet", String(e)); return json(401, String(e)); }
-      const headers = new Headers({ "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" });
-      const betas = keepBetas(req.headers.get("anthropic-beta"));
-      if (betas) headers.set("anthropic-beta", betas);
-      const accept = req.headers.get("accept");
-      if (accept) headers.set("accept", accept);
-      const res = await fetch(upstream + url.pathname + url.search, { method: "POST", headers, body: JSON.stringify(cleanBody(await req.json())) });
-      if (!res.ok && res.status !== 429) log("neuronet", res.status, (await res.clone().text()).slice(0, 300));
-      const out = new Headers({ "content-type": res.headers.get("content-type") ?? "application/json" });
-      for (const h of ["retry-after", "x-should-retry", "request-id"]) { const v = res.headers.get(h); if (v) out.set(h, v); }
-      return new Response(res.body, { status: res.status, headers: out });
+      const path = url.pathname + url.search, body = await req.text();
+      // Without his login (a run on the placeholder key) there is nothing to try at Anthropic.
+      const mine = req.headers.has("authorization");
+      if (mine && Date.now() >= downUntil) { const res = await viaAnthropic(req, path, body); if (res) return answer(res); }
+      return answer(await viaNeuronet(req, path, body));
     },
   });
 }

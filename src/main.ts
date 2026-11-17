@@ -66,10 +66,12 @@ function env(cfg: Config, useSpare = onSpare) {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|ANTHROPIC)/.test(k)) out[k] = v;
   const dir = cfg.claudeConfigDir ? { CLAUDE_CONFIG_DIR: cfg.claudeConfigDir } : {};
-  // The model through Neuronet Desktop (src/neuronet.ts): the key here is a placeholder, the local proxy puts the desktop token in.
-  if (cfg.neuronet) return { ...out, PATH, ...dir, ANTHROPIC_BASE_URL: `http://127.0.0.1:${NEURONET_PORT}`, ANTHROPIC_API_KEY: "neuronet-desktop" };
   const token = useSpare ? spare() : "";
-  return { ...out, PATH, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}), ...dir };
+  const auth: Record<string, string> = token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {};
+  // The subscription first, Neuronet Desktop when it does not answer (src/neuronet.ts). His login stays, so connectors stay;
+  // only a spare run with no spare token gets a placeholder key: the proxy then goes to Neuronet at once.
+  if (cfg.neuronet) return { ...out, PATH, ...dir, ...(useSpare && !token ? { ANTHROPIC_API_KEY: "neuronet-desktop" } : auth), ANTHROPIC_BASE_URL: `http://127.0.0.1:${NEURONET_PORT}` };
+  return { ...out, PATH, ...auth, ...dir };
 }
 
 /** A one-word answer from Haiku: the only proof the login works (`claude auth status` trusts any token). Bad network = not yet. */

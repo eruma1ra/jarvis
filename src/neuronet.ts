@@ -101,8 +101,9 @@ export function neuronetProxy(log: (...a: unknown[]) => void, o: Opts = {}) {
       const url = new URL(req.url);
       if (req.method !== "POST" || !url.pathname.startsWith("/v1/messages")) return Response.json({}); // Claude Code's side calls
       const path = url.pathname + url.search, body = await req.text();
-      // Without his login (a run on the placeholder key) there is nothing to try at Anthropic.
-      const mine = req.headers.has("authorization");
+      // Only a Claude login (an OAuth token) is tried at Anthropic. A placeholder key or bearer (Hindsight's "via-neuronet")
+      // goes to Neuronet at once, and its refusal never moves the others off the subscription.
+      const mine = /^Bearer sk-ant-oat/.test(req.headers.get("authorization") ?? "");
       if (mine && Date.now() >= downUntil) { const res = await viaAnthropic(req, path, body); if (res) return answer(res); }
       return answer(await viaNeuronet(req, path, body));
     },

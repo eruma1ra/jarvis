@@ -63,31 +63,39 @@ test("a run with no login goes to Neuronet: desktop token, cut betas, clean body
 test("his login goes to the subscription first, untouched", async () => {
   status = 200;
   const n = seen.length;
-  const r = await call({ authorization: "Bearer sub-token" });
+  const r = await call({ authorization: "Bearer sk-ant-oat-sub" });
   expect(await r.text()).toBe("event: sub\n\n");
   expect(seen.length).toBe(n);
   const s = sub.at(-1)!;
-  expect(s.headers.get("authorization")).toBe("Bearer sub-token");
+  expect(s.headers.get("authorization")).toBe("Bearer sk-ant-oat-sub");
   expect(s.headers.get("anthropic-beta")).toBe("claude-code-20250219,interleaved-thinking-2025-05-14");
   expect(s.body).toBe(body);
 });
 
 test("a refused subscription moves this and the next requests to Neuronet, and comes back after the pause", async () => {
   status = 403;
-  expect(await (await call({ authorization: "Bearer sub-token" })).text()).toBe("event: x\n\n");
-  expect(logs.at(-1)).toContain("подписка не ответила (403)");
+  expect(await (await call({ authorization: "Bearer sk-ant-oat-sub" })).text()).toBe("event: x\n\n");
+  expect(logs.at(-1)).toContain("подписка не ответила (403");
   status = 200;
   const tried = sub.length;
-  expect(await (await call({ authorization: "Bearer sub-token" })).text()).toBe("event: x\n\n");
+  expect(await (await call({ authorization: "Bearer sk-ant-oat-sub" })).text()).toBe("event: x\n\n");
   expect(sub.length).toBe(tried); // still paused: not tried again
   await Bun.sleep(250);
-  expect(await (await call({ authorization: "Bearer sub-token" })).text()).toBe("event: sub\n\n");
+  expect(await (await call({ authorization: "Bearer sk-ant-oat-sub" })).text()).toBe("event: sub\n\n");
 });
 
 test("a wrong request (400) is the answer, not a reason to switch", async () => {
   status = 400;
-  const r = await call({ authorization: "Bearer sub-token" });
+  const r = await call({ authorization: "Bearer sk-ant-oat-sub" });
   expect(r.status).toBe(400);
   status = 200;
-  expect(await (await call({ authorization: "Bearer sub-token" })).text()).toBe("event: sub\n\n");
+  expect(await (await call({ authorization: "Bearer sk-ant-oat-sub" })).text()).toBe("event: sub\n\n");
+});
+
+test("a placeholder bearer (not a Claude login) goes to Neuronet and does not pause the subscription", async () => {
+  status = 200;
+  const tried = sub.length;
+  expect(await (await call({ authorization: "Bearer via-neuronet" })).text()).toBe("event: x\n\n");
+  expect(sub.length).toBe(tried);
+  expect(await (await call({ authorization: "Bearer sk-ant-oat-sub" })).text()).toBe("event: sub\n\n");
 });

@@ -32,6 +32,7 @@ export function cleanBody(body: any) {
   delete body.context_management;
   delete body.output_config;
   for (const m of body.messages ?? []) delete m.output_config;
+  if (body.thinking?.display && !["summarized", "omitted"].includes(body.thinking.display)) body.thinking.display = "summarized"; // Vertex takes only these two
   for (const t of body.tools ?? []) { delete t.defer_loading; delete t.input_examples; delete t.allowed_callers; }
   return body;
 }

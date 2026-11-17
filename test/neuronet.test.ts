@@ -14,6 +14,8 @@ test("keeps only the betas the proxy prices", () => {
 test("drops the body fields behind the cut betas", () => {
   const b = cleanBody({ model: "m", context_management: {}, output_config: {}, messages: [{ role: "user", content: "x", output_config: {} }], tools: [{ name: "t", defer_loading: true }] });
   expect(b).toEqual({ model: "m", messages: [{ role: "user", content: "x" }], tools: [{ name: "t" }] });
+  expect(cleanBody({ thinking: { type: "adaptive", display: "full" } }).thinking.display).toBe("summarized");
+  expect(cleanBody({ thinking: { type: "adaptive", display: "omitted" } }).thinking.display).toBe("omitted");
 });
 
 test("takes the freshest live desktop token, refuses an expired one", () => {

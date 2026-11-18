@@ -215,3 +215,9 @@ test("the lock sees every write form and every spelling of a key", () => {
   expect(ticketWrites("mcp__neuronet__neuronet_atlassian", { action: "get", issueKey: "XEN-7" })).toEqual([]);
   expect(ticketWrites("mcp__x__slack_send_message", { text: "IEO-4586" })).toEqual([]);
 });
+
+test("the Codex review script is the conveyor's: a session is told to wait for it, not to ask him", () => {
+  const v = guard("Bash", { command: "~/.claude/skills/codex-review/scripts/codex-pr-review.sh ~/wt 1330 > /tmp/r.log" });
+  expect(v.action).toBe("deny");
+  expect((v as any).reason).toContain("wait-clean");
+});

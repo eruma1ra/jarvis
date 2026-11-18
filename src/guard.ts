@@ -102,6 +102,8 @@ function bash(raw: string, self?: boolean): Verdict {
   if (NOT_OURS.test(flat)) return { action: "deny", reason: "Чужие PR не ревьюим: вся работа только для Элимира." };
   if (OPEN_PR.test(flat) && !/\s(?:--draft|-d)(?:[\s=]|$)/.test(plain)) return { action: "deny", reason: "PR открывай только драфтом: `gh pr create --draft`." };
   const noStart: Verdict = { action: "deny", reason: "Агентов запускает только Элимир кнопкой. `codex-work.sh` разрешён." };
+  // His word 11-18: review to clean with no question to him. The conveyor reviews a session's PR and fixes the findings; the session waits.
+  if (/codex-pr-review\.sh/.test(flat)) return { action: "deny", reason: "Ревью Codex ведёт конвейер сам, и находки чинит он. Запусти в фоне `wait-clean <ссылка на PR>` и закончи ход строкой ⏳. Элимира нажать ревью не проси." };
   if (STARTS_AGENT.test(flat) || DETACHED.test(flat)) return noStart;
   if (LOCAL_API.test(flat) && HTTP_WRITE.test(flat)) return { action: "deny", reason: "Службой и Paperclip управляет только Элимир кнопками." };
   if (/\bego-browser\b/.test(flat) && HIS_TELEGRAM.test(command)) return { action: "deny", reason: "Его Telegram агентам закрыт." };

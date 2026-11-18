@@ -7,7 +7,7 @@ import { BROWSER, browserSites, grantable, guard, sealed, ticketWrites } from ".
 import type { Tg } from "./tg";
 
 export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[]; doneAt?: number; looked?: number; judged?: number; handoff?: string };
-type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; wait?: Promise<number | undefined>; shown?: number; bg: number; ctx?: number; login?: boolean };
+type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boolean; ac: AbortController; q?: unknown; doing?: string; steps?: string[]; waiting?: boolean; since: number; idle?: Timer; typing?: Timer; line?: Promise<number | undefined>; wait?: Promise<number | undefined>; shown?: number; bg: number; ctx?: number; login?: boolean };
 
 export type SessionDeps = {
   tg: Tg; cards: Cards; chat: () => number; query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | AsyncIterable<SDKMessage>;
@@ -29,7 +29,24 @@ const NO_TOOLS = ["mcp__plugin_desktop-commander_desktop-commander", "mcp__claud
 const WAKES = "finish.md"; // the one agent that may write into his other chats
 const MONTH = 30 * 24 * 3600; // ponytail: hook timeout must be a number; a month stands for "until pressed"
 const SHOW_AFTER = 30_000, SHOW_EVERY = 20_000; // a long turn gets one quiet line with what it does now
-const doing = (t: any) => String(t.input?.description ?? "").slice(0, 80) || String(t.name).split("__").pop()!;
+const RU = /[а-яё]/i;
+/** His word 11-18: statuses in plain Russian, step by step. The hook below makes Bash and Agent say their step in Russian; the others get a name here. */
+const STATUS_RU = "Поле description — это строка статуса, которую Элимир видит в Telegram. Напиши её по-русски простыми словами, с глагола, что ты делаешь: «Читаю заказы за 7 дней», «Проверяю PR 1300». Повтори вызов с таким description.";
+const STEPS: [RegExp, string][] = [
+  [/^ToolSearch$/, "Подбираю инструмент"], [/^AskUserQuestion$/, "Спрашиваю тебя"], [/^Web(Search|Fetch)$/, "Ищу в интернете"], [/^(Agent|Task)$/, "Запускаю помощника"],
+  [/neo4j/, "Читаю граф"], [/get_result/, "Жду ответ Neuronet"], [/^neuronet_(submit|chat)$/, "Даю поручение Neuronet"], [/slack_(send|schedule)/, "Пишу в Slack"], [/slack/i, "Читаю Slack"],
+  [/jira|atlassian|confluence/i, "Смотрю Jira"], [/^neuronet_/, "Спрашиваю Neuronet"], [/hindsight/, "Смотрю память"],
+];
+const file = (p: unknown) => String(p ?? "").split("/").pop();
+export function doing(t: any): string {
+  const i = t.input ?? {}, name = String(t.name).split("__").pop()!, said = String(i.description ?? "").trim().slice(0, 80);
+  if (RU.test(said)) return said;
+  if (name === "Read") return `Читаю ${file(i.file_path)}`;
+  if (/^(Edit|Write|NotebookEdit)$/.test(name)) return `Правлю ${file(i.file_path ?? i.notebook_path)}`;
+  if (name === "Grep" || name === "Glob") return `Ищу в файлах: ${String(i.pattern ?? "").slice(0, 40)}`;
+  if (name === "Skill") return `Открываю скилл ${i.skill ?? ""}`;
+  return STEPS.find(([re]) => re.test(name))?.[1] ?? (said || `Работаю с ${name}`);
+}
 /** Claude Code's words for a lost login: every agent fails at once, and only he can log in again. */
 export const LOGGED_OUT = /OAuth session expired|Failed to authenticate|Not logged in|Please run \/login|OAuth access token is invalid/i;
 export const LOGIN = "🔑 Claude на Mac не в аккаунте, агенты стоят. Войди в терминале Mac: ~/.local/share/jarvis/bin/jarvis-login\nПотом напиши ещё раз.";
@@ -91,6 +108,7 @@ export function sessions(d: SessionDeps) {
         const seen = withScripts(tool_input, cwd, resolve(d.briefDir, ".."));
         const v = guard(tool_name, seen, rec.brief !== "inbox.md"); // his word 11-14: any chat changes Jarvis on his word; Входящие reads other people's text
         if (v.action === "deny") return deny(v.reason);
+        if ((tool_name === "Bash" || tool_name === "Agent") && !RU.test(String(tool_input?.description ?? ""))) return deny(STATUS_RU);
         const keys = ticketWrites(tool_name, seen);
         const holder = async () => (keys.length ? d.lockedBy?.(rec, keys) : undefined);
         const who = await holder();
@@ -142,14 +160,15 @@ export function sessions(d: SessionDeps) {
     const now = Date.now();
     if (now - l.since < SHOW_AFTER || now - (l.shown ?? 0) < SHOW_EVERY) return;
     l.shown = now;
-    const text = `⏳ ${l.doing ?? "работаю"} · ${Math.max(1, Math.round((now - l.since) / 60000))} мин`;
+    const steps = l.steps?.length ? l.steps : ["Работаю"]; // done steps above, the current one last
+    const text = `⏳ Работаю ${Math.max(1, Math.round((now - l.since) / 60000))} мин\n${steps.map((x, i) => `${i === steps.length - 1 ? "▸" : "✓"} ${x}`).join("\n")}`;
     const id = await l.line;
     if (id) return void d.tg.call("editMessageText", { chat_id: d.chat(), message_id: id, text }).catch(() => {});
     l.line = d.tg.send(rec.thread, text, undefined, { quiet: true }).then((m) => m.message_id, () => undefined);
   }
   function dropLine(l: Live) {
     const line = l.line;
-    delete l.line; delete l.shown;
+    delete l.line; delete l.shown; delete l.steps;
     void line?.then((id) => id && d.tg.call("deleteMessage", { chat_id: d.chat(), message_id: id }).catch(() => {}));
   }
 
@@ -163,7 +182,7 @@ export function sessions(d: SessionDeps) {
       const u = m.message.usage;
       if (u) l.ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
       const t = m.message.content.findLast?.((b: any) => b.type === "tool_use");
-      if (t) { l.doing = doing(t); void showLine(rec, l); }
+      if (t) { l.doing = doing(t); if (l.steps?.at(-1) !== l.doing) l.steps = [...(l.steps ?? []), l.doing].slice(-4); void showLine(rec, l); }
       if (!l.aborted && !rec.busy) { rec.busy = true; d.save(); } // a background task woke the session: the panel must not say idle
       return;
     }

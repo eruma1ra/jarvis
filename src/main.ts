@@ -62,16 +62,19 @@ let onSpare = false;
 const spare = () => (existsSync(CLAUDE_TOKEN) ? readFileSync(CLAUDE_TOKEN, "utf8").trim() : "");
 
 /** Sessions must not inherit a parent Claude's identity or sockets. */
-function env(cfg: Config, useSpare = onSpare) {
+function env(cfg: Config, useSpare = onSpare, cli = false) {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|ANTHROPIC)/.test(k)) out[k] = v;
   const dir = cfg.claudeConfigDir ? { CLAUDE_CONFIG_DIR: cfg.claudeConfigDir } : {};
   // tokenOnly: the subscription is only the account behind Jarvis's own token (bin/jarvis-login), never the CLI login on this Mac.
-  const token = useSpare || cfg.tokenOnly ? spare() : "";
+  // cli: a run that needs claude.ai connectors (the Slack inbox) keeps the CLI login, a token sees none (Slack was unread 11-16…11-18).
+  // The proxy still tries the subscription first, and a refusal moves only this login to Neuronet.
+  const own = !cli && (useSpare || !!cfg.tokenOnly);
+  const token = own ? spare() : "";
   const auth: Record<string, string> = token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {};
   // The subscription first, Neuronet Desktop when it does not answer (src/neuronet.ts). His login stays, so connectors stay;
   // only a spare run with no spare token gets a placeholder key: the proxy then goes to Neuronet at once.
-  if (cfg.neuronet) return { ...out, PATH, ...dir, ...((useSpare || cfg.tokenOnly) && !token ? { ANTHROPIC_API_KEY: "neuronet-desktop" } : auth), ANTHROPIC_BASE_URL: `http://127.0.0.1:${NEURONET_PORT}` };
+  if (cfg.neuronet) return { ...out, PATH, ...dir, ...(own && !token ? { ANTHROPIC_API_KEY: "neuronet-desktop" } : auth), ANTHROPIC_BASE_URL: `http://127.0.0.1:${NEURONET_PORT}` };
   return { ...out, PATH, ...auth, ...dir };
 }
 
@@ -227,7 +230,7 @@ async function cronSession(cfg: Config, prompt: string, allowed: (input: any) =>
     let text = "";
     const ac = new AbortController(), limit = setTimeout(() => ac.abort(), 180_000); // /off waits behind this session in the chain
     for await (const m of query({ prompt, options: {
-      abortController: ac, model: "claude-haiku-5-5", cwd: HOME, env: { ...env(cfg), JARVIS_SESSION: "1", REFLECT_RUN: "1" }, pathToClaudeCodeExecutable: claudeBinary(),
+      abortController: ac, model: "claude-haiku-5-5", cwd: HOME, env: { ...env(cfg, onSpare, connectors), JARVIS_SESSION: "1", REFLECT_RUN: "1" }, pathToClaudeCodeExecutable: claudeBinary(),
       ...(connectors ? { settingSources: ["user", "project", "local"] as any } : { settingSources: [], strictMcpConfig: true, mcpServers: { neuronet: { type: "http", url: NEURONET_MCP } } }),
       tools: ["ToolSearch"], allowedTools: ["ToolSearch", tool], permissionMode: "dontAsk",
       hooks: {

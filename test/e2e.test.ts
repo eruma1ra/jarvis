@@ -96,7 +96,7 @@ test("guard: denies, and a send in his name waits for the press", async () => {
   const seen: any[] = [];
   h = harness({ turn: async function* (_t, o) {
     const hook = o.hooks.PreToolUse[0].hooks[0];
-    seen.push(await hook({ tool_name: "Bash", tool_input: { command: "gh pr merge 1 --admin" } }));
+    seen.push(await hook({ tool_name: "Bash", tool_input: { description: "Проверяю", command: "gh pr merge 1 --admin" } }));
     seen.push(await hook({ tool_name: "mcp__s__slack_send_message", tool_input: { channel_id: "C1", message: "текст" } }));
     seen.push(await hook({ tool_name: "Read", tool_input: {} }));
     yield result("ok");
@@ -715,7 +715,7 @@ test("the ticket lock: a chat holds what it wrote itself, the press and the hook
   const peers = JSON.stringify([{ name: "Тикеты для закрытия", status: "idle", cwd: "/x", sessionId: "chat" }]);
   h = harness({ state: { ticketList: [{ key: "XEN-7", summary: "a" }] }, sh: async () => ({ code: 0, out: peers }), said: (id) => (id === "chat" ? "закрываю XEN-7 сейчас" : ""), turn: async function* (_t, o) {
     const hook = o.hooks.PreToolUse[0].hooks[0];
-    seen.push(await hook({ tool_name: "Bash", tool_input: { command: '/nowhere/jira-done.sh XEN-7 "done"' } }));
+    seen.push(await hook({ tool_name: "Bash", tool_input: { description: "Проверяю", command: '/nowhere/jira-done.sh XEN-7 "done"' } }));
     seen.push(await hook({ tool_name: "mcp__neuronet__neuronet_atlassian", tool_input: { action: "get", issueKey: "XEN-7" } }));
     yield result("ok");
   } });
@@ -739,9 +739,9 @@ test("a script's text counts, the service's own scripts do not", async () => {
   writeFileSync(bad, "gh pr merge 1\n");
   h = harness({ turn: async function* (_t, o) {
     const hook = o.hooks.PreToolUse[0].hooks[0];
-    seen.push(await hook({ tool_name: "Bash", tool_input: { command: `bash ${bad}` } }));
-    seen.push(await hook({ tool_name: "Bash", tool_input: { command: `${bad}` } }));
-    seen.push(await hook({ tool_name: "Bash", tool_input: { command: `${join(h.dir, "codex-work.sh")} /wt x` } }));
+    seen.push(await hook({ tool_name: "Bash", tool_input: { description: "Проверяю", command: `bash ${bad}` } }));
+    seen.push(await hook({ tool_name: "Bash", tool_input: { description: "Проверяю", command: `${bad}` } }));
+    seen.push(await hook({ tool_name: "Bash", tool_input: { description: "Проверяю", command: `${join(h.dir, "codex-work.sh")} /wt x` } }));
     yield result("ok");
   } });
   writeFileSync(join(h.dir, "codex-work.sh"), "codex exec x\n");
@@ -1102,7 +1102,7 @@ test("the browser: one yes per internal site for the task, every click on a site
   const seen: any[] = [];
   h = harness({ turn: async function* (_t, o) {
     const hook = o.hooks.PreToolUse[0].hooks[0];
-    const run = (command: string) => hook({ tool_name: "Bash", tool_input: { command } });
+    const run = (command: string) => hook({ tool_name: "Bash", tool_input: { description: "Проверяю", command } });
     seen.push(await run(`ego-browser nodejs <<< 'await page.goto("https://prototype.xsolla.dev/x"); await page.click("a")'`));
     seen.push(await run(`ego-browser nodejs <<< 'await page.goto("https://prototype.xsolla.dev/y"); await page.click("b")'`));
     seen.push(await run(`ego-browser nodejs <<< 'await page.goto("https://xsolla.slack.com/x"); await page.click("c")'`));
@@ -1296,7 +1296,7 @@ test("the guard reads a script that runs, not a file that is only looked at", as
   writeFileSync(join(dir, "note.md"), "gh pr merge is his button");
   writeFileSync(join(dir, "x.sh"), "gh pr merge 1");
   h = harness({ turn: async function* (_t, o) {
-    const hook = o.hooks.PreToolUse[0].hooks[0], run = (command: string) => hook({ tool_name: "Bash", cwd: dir, tool_input: { command } });
+    const hook = o.hooks.PreToolUse[0].hooks[0], run = (command: string) => hook({ tool_name: "Bash", cwd: dir, tool_input: { description: "Проверяю", command } });
     for (const c of [`cat ${dir}/note.md | head -40`, `sed -n 1,9p ${dir}/x.sh`, `grep merge ./x.sh`, `bash ${dir}/x.sh`, `${dir}/x.sh`, `cat ${dir}/x.sh | bash`, `cd ${dir} && ./x.sh`, `ego-browser nodejs < ${dir}/x.sh`]) seen.push(await run(c));
     yield result("ok");
   } });
@@ -1663,4 +1663,26 @@ test("Входящие ping only what he did not answer in five minutes; an answ
   await h.app.inboxOnce(false); // the 5-minute read skips the mail: a letter already in the list stays
   expect(asked.slice(-2)).toEqual([true, false]);
   expect(h.state.inboxList!.map((x: any) => x.id)).toEqual(["mail-1"]);
+});
+
+test("statuses are plain Russian steps: Bash and Agent must say their step in Russian, other tools get a name", async () => {
+  const { doing } = await import("../src/sessions");
+  expect(doing({ name: "Bash", input: { description: "Считаю падения за 7 дней", command: "x" } })).toBe("Считаю падения за 7 дней");
+  expect(doing({ name: "Read", input: { file_path: "/a/b/guard.ts" } })).toBe("Читаю guard.ts");
+  expect(doing({ name: "mcp__neuronet__neuronet_neo4j_read", input: {} })).toBe("Читаю граф");
+  expect(doing({ name: "mcp__x__slack_send_message", input: {} })).toBe("Пишу в Slack");
+  expect(doing({ name: "land", input: {} })).toBe("Работаю с land");
+  const seen: any[] = [];
+  h = harness({ turn: async function* (_t, o) {
+    const hook = o.hooks.PreToolUse[0].hooks[0];
+    seen.push(await hook({ tool_name: "Bash", tool_input: { description: "List the open PRs", command: "ls" } }));
+    seen.push(await hook({ tool_name: "Agent", tool_input: { prompt: "x" } }));
+    seen.push(await hook({ tool_name: "Bash", tool_input: { description: "Читаю список PR", command: "ls" } }));
+    yield result("ok");
+  } });
+  await h.app.onUpdate(h.tg.text("шли", topic(topics.work)));
+  await h.settle();
+  expect(seen[0].hookSpecificOutput.permissionDecisionReason).toContain("по-русски");
+  expect(seen[1].hookSpecificOutput.permissionDecision).toBe("deny");
+  expect(seen[2].hookSpecificOutput?.permissionDecision).not.toBe("deny");
 });

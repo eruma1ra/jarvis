@@ -109,6 +109,15 @@ GitHub идёт через одно тёплое соединение, `src/gith
 
 Агент AI Factory по кнопке делает весь круг (`brief/factory.md`): ресёрч двух групп из Studio V2 («Сбой» и «Отменено после начала работы», список из Paperclip `/factory/north.json`), драфт-PR на каждую причину, ревью до чистого, отчёт, запись прохода в память. Не вливает, не снимает драфт и не включает флаги.
 
+## Модель: подписка, потом Neuronet
+
+Все запуски Claude идут в свой прокси `127.0.0.1:3213` (`src/neuronet.ts`, настройки `neuronet: true`, `tokenOnly: true`).
+- Сначала подписка: только токен Jarvis из `~/.config/jarvis/claude-token` (`bin/jarvis-login`). Обычный вход Claude CLI на этом Mac не используется.
+- Подписка отказала (401, 403, 429, 5xx: вход, лимит, сбой): 10 минут запросы этого входа идут в Neuronet Desktop, режим Clean. Там та же чистая модель, харнес остаётся Claude Code; настройка effort туда не передаётся. Пауза своя у каждого входа.
+- Обрыв сети — не отказ: прокси отвечает 529, Claude Code повторяет сам.
+- `curl 127.0.0.1:3213/stats` показывает, сколько запросов ушло какой дорогой и у какого входа пауза. Отказы — строки `model` в `logs/jarvis.log`.
+- Через этот же прокси ходят Claude-агенты Paperclip (`control/brain.py`) и Hindsight (launchd `local.hindsight`: Claude Code, Haiku 5.5, токен Jarvis). Пока Jarvis остановлен, они не отвечают.
+
 ## Память
 
 Свой Hindsight на этом Mac: `127.0.0.1:9077`, база `~/.pg0/instances/hindsight-embed-coding-agent`, запуск `~/Library/LaunchAgents/local.hindsight.plist`. Банк `work` на папки из `~/.hindsight/coding-agent.json`. Хуки ставит `@vectorize-io/hindsight-coding-agents`. Разбор идёт через Claude Haiku по личной подписке.

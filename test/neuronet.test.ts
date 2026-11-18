@@ -99,3 +99,13 @@ test("a placeholder bearer (not a Claude login) goes to Neuronet and does not pa
   expect(sub.length).toBe(tried);
   expect(await (await call({ authorization: "Bearer sk-ant-oat-sub" })).text()).toBe("event: sub\n\n");
 });
+
+test("a network error to the subscription is a 529 to retry, not a move to Neuronet; /stats counts the roads", async () => {
+  const off = neuronetProxy(() => {}, { port: 0, upstream: `http://127.0.0.1:${up.port}/base`, anthropic: "http://127.0.0.1:1", token: () => "desk-token" });
+  const n = seen.length;
+  const r = await fetch(`http://127.0.0.1:${off.port}/v1/messages`, { method: "POST", headers: { authorization: "Bearer sk-ant-oat-sub" }, body });
+  expect(r.status).toBe(529);
+  expect(seen.length).toBe(n);
+  expect(await (await fetch(`http://127.0.0.1:${off.port}/stats`)).json()).toEqual({ subscription: 1, neuronet: 0, pausedMs: 0 });
+  off.stop(true);
+});

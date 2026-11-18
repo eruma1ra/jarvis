@@ -106,6 +106,14 @@ test("a network error to the subscription is a 529 to retry, not a move to Neuro
   const r = await fetch(`http://127.0.0.1:${off.port}/v1/messages`, { method: "POST", headers: { authorization: "Bearer sk-ant-oat-sub" }, body });
   expect(r.status).toBe(529);
   expect(seen.length).toBe(n);
-  expect(await (await fetch(`http://127.0.0.1:${off.port}/stats`)).json()).toEqual({ subscription: 1, neuronet: 0, pausedMs: 0 });
+  expect(await (await fetch(`http://127.0.0.1:${off.port}/stats`)).json()).toEqual({ subscription: 1, neuronet: 0, paused: {} });
   off.stop(true);
+});
+
+test("one login's refusal does not move another login off the subscription", async () => {
+  status = 403;
+  expect(await (await call({ authorization: "Bearer sk-ant-oat-blocked" })).text()).toBe("event: x\n\n");
+  status = 200;
+  expect(await (await call({ authorization: "Bearer sk-ant-oat-blocked" })).text()).toBe("event: x\n\n");
+  expect(await (await call({ authorization: "Bearer sk-ant-oat-sub" })).text()).toBe("event: sub\n\n");
 });

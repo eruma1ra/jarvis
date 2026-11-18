@@ -1,6 +1,6 @@
 // The model with a spare road: every Claude run of Jarvis talks to 127.0.0.1:<port>. A request goes first to Anthropic as it came,
 // on his own Claude login (the subscription). When the subscription refuses (401/403/429/5xx: login, limit, down), the request and the
-// next ones for COOL_MS go to the Neuronet Desktop gateway's model proxy (Clean mode) with his desktop token instead.
+// next ones of that login for COOL_MS go to the Neuronet Desktop gateway's model proxy (Clean mode) with his desktop token instead.
 // That proxy takes only what its price table prices: Claude Code's other betas and the body fields behind them are cut there.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -65,7 +65,9 @@ type Opts = { port?: number; upstream?: string; anthropic?: string; token?: () =
 
 export function neuronetProxy(log: (...a: unknown[]) => void, o: Opts = {}) {
   const { port = NEURONET_PORT, upstream = UPSTREAM, anthropic = ANTHROPIC, token = () => desktopToken(), coolMs = COOL_MS } = o;
-  let downUntil = 0;
+  // Paused until, per login (hash of the bearer): a blocked account or a dead token on one login must not move the others off the subscription.
+  const down = new Map<string, number>();
+  const login = (req: Request) => new Bun.CryptoHasher("sha256").update(req.headers.get("authorization") ?? "").digest("hex").slice(0, 8);
   const roads = { subscription: 0, neuronet: 0 }; // requests by road since start: GET /stats (the log holds only refusals)
 
   async function viaAnthropic(req: Request, path: string, body: string): Promise<Response | undefined> {
@@ -77,8 +79,8 @@ export function neuronetProxy(log: (...a: unknown[]) => void, o: Opts = {}) {
     try { res = await fetch(anthropic + path, { method: "POST", headers, body }); }
     catch (e) { log("model", "сеть до подписки, повтор без Neuronet:", String(e).slice(0, 120)); return json(529, String(e)); }
     if (!DOWN(res.status)) return res;
-    downUntil = Date.now() + coolMs;
-    const who = new Bun.CryptoHasher("sha256").update(req.headers.get("authorization") ?? "").digest("hex").slice(0, 8); // which login, without the secret
+    const who = login(req); // which login, without the secret
+    down.set(who, Date.now() + coolMs);
     log("model", `подписка не ответила (${res.status}, вход ${who}, ${path}), ${coolMs / 60_000} мин через Neuronet:`, (await res.text()).slice(0, 200));
     return undefined;
   }
@@ -102,13 +104,13 @@ export function neuronetProxy(log: (...a: unknown[]) => void, o: Opts = {}) {
     hostname: "127.0.0.1", port, idleTimeout: 0,
     async fetch(req) {
       const url = new URL(req.url);
-      if (req.method === "GET" && url.pathname === "/stats") return Response.json({ ...roads, pausedMs: Math.max(0, downUntil - Date.now()) });
+      if (req.method === "GET" && url.pathname === "/stats") return Response.json({ ...roads, paused: Object.fromEntries([...down].filter(([, t]) => t > Date.now()).map(([w, t]) => [w, t - Date.now()])) });
       if (req.method !== "POST" || !url.pathname.startsWith("/v1/messages")) return Response.json({}); // Claude Code's side calls
       const path = url.pathname + url.search, body = await req.text();
       // Only a Claude login (an OAuth token) is tried at Anthropic. A placeholder key or bearer (Hindsight's "via-neuronet")
       // goes to Neuronet at once, and its refusal never moves the others off the subscription.
       const mine = /^Bearer sk-ant-oat/.test(req.headers.get("authorization") ?? "");
-      if (mine && Date.now() >= downUntil) { const res = await viaAnthropic(req, path, body); if (res) { roads.subscription++; return answer(res); } }
+      if (mine && Date.now() >= (down.get(login(req)) ?? 0)) { const res = await viaAnthropic(req, path, body); if (res) { roads.subscription++; return answer(res); } }
       roads.neuronet++;
       return answer(await viaNeuronet(req, path, body));
     },

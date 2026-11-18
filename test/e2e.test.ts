@@ -1526,7 +1526,7 @@ test("a topic compacts itself at 300k; only one that still grew past 450k starts
   } });
   await h.app.onUpdate(h.tg.text("нулевое", topic(topics.work)));
   await h.settle();
-  expect(h.q.started[0].settings.autoCompactWindow).toBe(300_000);
+  expect(h.q.started[0].settings.autoCompactWindow).toBe(200_000);
   expect(h.state.sessions[String(topics.work)].sessionId).toBeDefined(); // 350k: Claude Code compacts, the session stays
   await h.app.onUpdate(h.tg.text("первое", topic(topics.work)));
   await h.settle();

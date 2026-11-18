@@ -72,7 +72,9 @@ const refusal = (said?: string) => (said ? `Элимир ответил вмес
 
 // His word 11-13: a topic must remember like a Desktop chat does. At COMPACT tokens Claude Code folds the old talk into a detailed
 // summary by itself and the session goes on: same id, his decisions and the PR links stay. Checked on a spike: 103k -> 20k, same session.
-const COMPACT = 300_000;
+// 11-18: 300k kept topics at 200-267k for days (each step read all of it, 10-20 s on Opus). A chat starts at 36-56k and is 72-120k
+// right after a compaction, which fires about 30k under the window: 200k leaves 50-100k of work between two compactions.
+const COMPACT = 200_000;
 const FRESH = 450_000; // the fuse behind it: a topic that still grew past this starts over from its last report
 
 export function sessions(d: SessionDeps) {

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // Entry: `bun src/main.ts` runs the service, `setup` binds the group and creates the topics, `photo <file.jpg> [group]` sets the bot's or the group's photo.
+import { desktopChats } from "./desktop-chats";
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -432,7 +433,7 @@ async function run() {
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), forget, spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, chat: chatTail, log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), forget, spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, chat: chatTail, desktop: desktopChats(sh), log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });

@@ -5,6 +5,7 @@ import { createSdkMcpServer, tool, type Options } from "@anthropic-ai/claude-age
 import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, MODELS, TOPICS, modelName, type Agent } from "./agents";
+import type { DesktopChat } from "./desktop-chats";
 import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
 import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
@@ -33,6 +34,7 @@ export type AppDeps = {
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
   alerts?: () => Promise<string>; papercuts?: () => string[]; forget?: (sessionId: string) => void; files?: string;
   said?: (sessionId: string) => string;
+  desktop?: { list: () => Promise<DesktopChat[] | null>; send: (id: string, text: string) => Promise<void> }; // his Neuronet Desktop chats: open tabs
   chat?: (sessionId: string) => { user: string; answer: string; model: string; at: number; waits: string } | undefined; // the end of a chat, words only // what a chat wrote itself in the last hours
   inbox?: (mail?: boolean) => Promise<Item[]>; jiraComments?: (keys: string[]) => Promise<Item[]>;
   booted?: string; exit?: () => void; // the commit this process runs, and how it leaves so that KeepAlive starts the new code
@@ -204,14 +206,31 @@ export function createApp(d: AppDeps) {
     if (!hit) return { deny: "Список чатов не прочитался. Попробуй ещё раз." };
     if (!hit.length) return { deny: "Такого чата Элимира сейчас нет. Сессии Jarvis будит только он сам." };
     if (hit.some((p) => p.status !== "idle")) return { deny: "Этот чат сейчас занят. Не мешай ему." };
-    if (!String(input.message ?? "").trim()) return { deny: "Пустое сообщение." };
+    return once(name, input.message) ?? { input: { ...input, message: `${input.message}\n\n${KICK_RULE}` } };
+  }
+  /** One message per chat in three hours, never an empty one. Undefined = go, and the kick is counted. */
+  function once(name: string, message?: string): { deny: string } | undefined {
+    if (!String(message ?? "").trim()) return { deny: "Пустое сообщение." };
     const kicks = (state.kicks ??= {}), now = Date.now();
     for (const k of Object.keys(kicks)) if (now - kicks[k]! > 24 * 3600_000) delete kicks[k];
     if (now - (kicks[name] ?? 0) < KICK_EVERY) return { deny: `Этот чат уже пинали ${Math.round((now - kicks[name]!) / 60_000)} мин назад. Раньше чем через 3 часа не повторяй.` };
     kicks[name] = now;
     save();
     log("kick", name);
-    return { input: { ...input, message: `${input.message}\n\n${KICK_RULE}` } };
+    return undefined;
+  }
+  /** The same checks for a Neuronet Desktop chat: only an open tab that stands idle. */
+  async function kickDesktop(id: string, message: string) {
+    if (isOff()) return "Выключено.";
+    const list = await d.desktop?.list();
+    if (!list) return "Список чатов Neuronet Desktop не прочитался. Попробуй ещё раз.";
+    const c = list.find((x) => x.id === id);
+    if (!c) return "Такой вкладки в Neuronet Desktop сейчас нет.";
+    if (c.busy) return "Этот чат сейчас занят. Не мешай ему.";
+    const no = once(`desktop:${id}`, message);
+    if (no) return no.deny;
+    await d.desktop!.send(id, `${message}\n\n${KICK_RULE}`);
+    return "Отправлено.";
   }
 
   const LIVE = new Set(["busy", "waiting"]);
@@ -297,20 +316,34 @@ export function createApp(d: AppDeps) {
       });
     const land = tool("land", "Элимир сам сказал влить этот PR: «влей», «в очередь», «когда чисто — вливай». Служба вольёт его, когда ревью чистое и проверки зелёные. Без его слова не зови.", { pr: z.string().describe("Ссылка на PR") },
       async (a) => ok(await wish(rec, a.pr)));
-    const chats = tool("chats", "Живые чаты Claude Элимира на этом Mac: стоит чат или занят, его модель, последние слова Элимира и конец последнего ответа чата. Сессий Jarvis здесь нет.", {},
-      async () => {
-        const list = await outside();
-        if (!list) return ok("Список чатов не прочитался.");
+    const chats = tool("chats", "Живые чаты Элимира: Claude Enterprise (чаты Claude Desktop на этом Mac) и Neuronet Desktop (открытые вкладки). Стоит чат или занят, последние слова Элимира и конец последнего ответа чата. Сессий Jarvis здесь нет.",
+      { where: z.enum(["enterprise", "desktop", "all"]).describe("enterprise — Claude Enterprise, desktop — Neuronet Desktop, all — оба") },
+      async ({ where }) => {
         // The same list the PR topic shows: where each PR stands in the pipeline, so the finisher names the step that is left.
         const prs = await openPrs(d.paperclip, d.hub, { cached: true }).then((j) => j.prs.map((pr) => `- ${pr.repo.split("/")[1]}#${pr.number} — ${phase(pr)}${pr.isDraft ? ", драфт" : ""}${pr.isInMergeQueue ? ", в очереди" : ""} — ${short(pr.title, 70)} ${pr.url}`).join("\n") || "нет", () => "не прочитались");
         const ago = (at?: number) => (at ? `${Math.round((Date.now() - at) / 60_000)} мин назад` : "?");
-        return ok(`${list.map((p) => {
-          const c = p.sessionId ? d.chat?.(p.sessionId) : undefined, kicked = state.kicks?.[p.name!];
-          return [`### ${p.name}`,
-            `${p.status === "idle" ? "стоит" : "занят"} · модель ${c?.model || "?"} · последняя запись ${ago(c?.at)}${c?.waits ? " · ЖДЁТ ЕГО ОТВЕТА на вопрос с кнопками" : ""}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
-            `Он: ${short(c?.user ?? "", 400)}`, `Чат: ${(c?.answer ?? "").slice(-1800)}`].join("\n");
-        }).join("\n\n") || "Живых чатов нет."}\n\n## Его открытые PR\n${prs}`);
+        const parts: string[] = [];
+        if (where !== "desktop") {
+          const list = await outside();
+          parts.push(`## Claude Enterprise — пиши через SendMessage, имя из ListAgents\n\n${!list ? "Список чатов не прочитался." : list.map((p) => {
+            const c = p.sessionId ? d.chat?.(p.sessionId) : undefined, kicked = state.kicks?.[p.name!];
+            return [`### ${p.name}`,
+              `${p.status === "idle" ? "стоит" : "занят"} · модель ${c?.model || "?"} · последняя запись ${ago(c?.at)}${c?.waits ? " · ЖДЁТ ЕГО ОТВЕТА на вопрос с кнопками" : ""}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
+              `Он: ${short(c?.user ?? "", 400)}`, `Чат: ${(c?.answer ?? "").slice(-1800)}`].join("\n");
+          }).join("\n\n") || "Живых чатов нет."}`);
+        }
+        if (where !== "enterprise") {
+          const list = await d.desktop?.list();
+          parts.push(`## Neuronet Desktop — пиши через kick_desktop с id\n\n${!list ? "Список чатов не прочитался: Neuronet Desktop не отвечает." : list.map((c) => {
+            const kicked = state.kicks?.[`desktop:${c.id}`];
+            return [`### ${c.title} (id ${c.id})`, `${c.busy ? "занят" : "стоит"} · последняя запись ${ago(c.at)}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
+              `Он: ${short(c.user, 400)}`, `Чат: ${c.answer.slice(-1800)}`].join("\n");
+          }).join("\n\n") || "Открытых чатов нет."}`);
+        }
+        return ok(`${parts.join("\n\n")}\n\n## Его открытые PR\n${prs}`);
       });
+    const kickDesk = tool("kick_desktop", "Написать в чат Neuronet Desktop (id из chats). Те же правила, что у SendMessage: только стоящий чат, раз в 3 часа.",
+      { id: z.string(), message: z.string() }, async (a) => ok(await kickDesktop(a.id, a.message).catch((e) => `Не отправилось: ${String(e).slice(0, 200)}`)));
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
         async (a) => {
@@ -335,7 +368,7 @@ export function createApp(d: AppDeps) {
     const list = tool("list_tasks", "Список сессий и что они делают.", {},
       async () => ok(Object.values(state.sessions).filter((r) => !r.closed).map((r) => `${r.title}: ${sessions.status(r)}`).join("\n") || "пусто"));
     // An agent does its own work; only the coordinator and the chat open new sessions, and only on his word. Входящие reads other people's text, so it cannot land.
-    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "finish.md" ? [list, all, post, say, chats] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land, restart] : [start, list, all, post, say, next, land, restart] }) };
+    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "finish.md" ? [list, all, post, say, chats, kickDesk] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land, restart] : [start, list, all, post, say, next, land, restart] }) };
   }
 
   const switchDeps = (thread?: number): SwitchDeps => ({
@@ -692,7 +725,8 @@ export function createApp(d: AppDeps) {
     const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);
     if (agent) {
       const key = text.toLowerCase();
-      if (key === "▶️ запустить") return void (agentDesk(agent).busy ? await tg.send(thread, "Уже работает.") : sessions.send(agentDesk(agent), goText(agent)));
+      const go = key === "▶️ запустить" || key === "🏁 добить всё" ? goText(agent) : Object.entries(agent.keys ?? {}).find(([k]) => k.toLowerCase() === key)?.[1];
+      if (go) return void (agentDesk(agent).busy ? await tg.send(thread, "Уже работает.") : sessions.send(agentDesk(agent), go));
       if (key === "⏹ остановить") { sessions.stop(agentDesk(agent)); await cards.cancelThread(thread); return void (await tg.send(thread, "⏹ Остановлен.")); }
       return sessions.send(agentDesk(agent), text);
     }
@@ -1144,7 +1178,7 @@ export function createApp(d: AppDeps) {
     const h = Number(hour!.slice(0, 2)), slot = `${date} ${h >= SWEEP[1]! ? 2 : 1}`;
     if (h < SWEEP[0]! || state.nudge === slot) return;
     const list = (await outside()) ?? [], idle = list.filter((p) => p.status === "idle").length;
-    if (idle && !agentDesk(a).busy) await tg.send(t[a.id], `🏁 Чатов Claude открыто: ${list.length}, без дела стоят: ${idle}.\nПройти и добить недоделанное?`, [[{ label: "▶️ Добить", data: `a:go:${a.id}`, style: "success" }]]);
+    if (idle && !agentDesk(a).busy) await tg.send(t[a.id], `🏁 Чатов Claude Enterprise открыто: ${list.length}, без дела стоят: ${idle}.\nПройти и добить недоделанное? Кнопка добьёт и Neuronet Desktop.`, [[{ label: "▶️ Добить", data: `a:go:${a.id}`, style: "success" }]]);
     state.nudge = slot; // after the send: a failed card comes again
     save();
   }

@@ -564,7 +564,7 @@ test("local API: token, away off falls through, away on answers through the real
   expect(await run({ JARVIS_SESSION: "1" })).toBe(""); // jarvis's own sessions use their topic
   on = true;
   const out = run({});
-  await Bun.sleep(150);
+  for (let i = 0; i < 100 && !h.tg.sent(topics.questions).length; i++) await Bun.sleep(30); // the hook spawns curl: slow on a busy Mac
   expect(h.tg.sent(topics.questions)[0]).toContain("Чат «XEN-1 review»");
   await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
   const parsed = JSON.parse(await out);

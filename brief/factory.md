@@ -26,7 +26,7 @@
 Звезду роняют две группы в Workflow Studio V2, блок «Исход заказов людей»: «Сбой» и «Отменено после начала работы». Их и разбирай, обе вместе. Отмен бывает больше, чем сбоев.
 
 - Список бери готовый, тот же счёт, что в Studio V2: `curl -s http://127.0.0.1:3211/factory/north.json`. В `orders` строка на заказ: `o` исход (`failed` сбой, `cancelled` отмена после начала), `c` дата, `wt` последний WorkType, `err` ошибка, `by` заказчик, `t` текст.
-- K — все заказы окна, кроме `needs_work_type` и `cancelled_before_start`. Звезда — `ai_done` / K.
+- K — все заказы окна, кроме `needs_work_type`, `cancelled_before_start` и `unanswered_question` (вопрос заказчику без ответа). Звезда — заказы `ai_done`, сделанные меньше чем за сутки (`h` < 24), / K. Окно в 7 дней — с полуночи UTC 6 дней назад, как в Studio V2.
 - Первый упавший шаг у всех заказов сразу — одним запросом к графу: `UNWIND $ids AS id MATCH (wi:WorkItem {id: id})-[:CONTAINS|HAS_EXECUTION*0..]->()-[:HAS_RUN]->(r:WorkRun)`. У запуска: `step_key`, `status`, `agent_error_code`, `error`, `created_at`. У заказа: `cancellation_source` (`owner` заказчик, `platform_owner` платформа, `factory` сама фабрика, пусто — ревьюер на шаге с человеком), `cancel_reason`, `routing_attempts_json` (первое решение роутера), `generation_error`.
 - Все шаги одного заказа, со всеми попытками: `curl -s "http://127.0.0.1:3211/factory/order.json?id=<полный item-id>"`. Он медленный, около 7 секунд на заказ: бери его только для заказов-примеров.
 - Эта статистика не отвечает — открой тот же блок в Studio V2 через `ego-browser`. Свой счёт заказов не придумывай: числа должны сойтись со Studio V2.

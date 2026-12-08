@@ -79,12 +79,22 @@ mkdir -p ~/.config/jarvis && chmod 700 ~/.config/jarvis
 echo -n '<bot token>' > ~/.config/jarvis/token
 openssl rand -hex 24 > ~/.config/jarvis/local-token
 bin/jarvis-login                         # Jarvis's own year-long Claude token
-bun src/main.ts setup                    # once: group, topics, menus (service stopped)
+cp config.example.json ~/.config/jarvis/config.json
+bun src/main.ts setup                    # once: finds group + owner, creates topics and menus (service stopped)
 cp local.jarvis.plist ~/Library/LaunchAgents/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.jarvis.plist
 ```
 
 Restart: `launchctl kickstart -k gui/$(id -u)/local.jarvis` · logs: `tail -f logs/jarvis.log`
+
+Two flags in `config.json` decide how Claude is reached:
+
+| Flag | Effect |
+|---|---|
+| `tokenOnly: true` | Sessions use only Jarvis's own token from `bin/jarvis-login`, never the Claude CLI login on the Mac. |
+| `neuronet: true` | Every Claude run goes through the local proxy `127.0.0.1:3213`; when the subscription refuses, it falls back to Neuronet Desktop for 10 minutes. Turn it on only with Neuronet Desktop installed and signed in. |
+
+`setup` writes `ownerId`, `groupId` and `topics` itself — leave them out; a prefilled topic id is never created.
 
 `~/.config/jarvis/` holds `token`, `local-token`, `claude-token`, `config.json` ([example](config.example.json)), `state.json`, `away`. None of it is in git, and no session may read it.
 

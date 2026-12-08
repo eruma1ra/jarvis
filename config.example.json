@@ -1,0 +1,10 @@
+{
+  "ownerId": 123456789,
+  "groupId": -1001234567890,
+  "neuronet": true,
+  "tokenOnly": true,
+  "topics": {
+    "work": 2, "pr": 3, "questions": 4, "alerts": 5, "factory": 44, "infra": 80, "models": 108,
+    "tickets": 109, "inbox": 224, "agents": 274, "cloud": 288, "finish": 843
+  }
+}

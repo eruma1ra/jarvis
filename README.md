@@ -4,6 +4,8 @@
 
 One Telegram group with topics. Every topic is a live Claude Agent SDK session. You write in a topic — an agent does the work and answers there. Anything that leaves the Mac in your name waits for your button.
 
+**Author:** Elimir Tilindis · *including knowledge from Anton Evseev* — the idea grew out of his talk at the XENIA AI Meetup, 3 November 2026.
+
 > Full operating manual (Russian): [README.ru.md](README.ru.md) · design: [docs/design.md](docs/design.md)
 
 ---
@@ -115,5 +117,11 @@ bun test
 
 - `eruma1ra/claude-hooks`, `eruma1ra/claude-skills` — the hooks and skills these sessions run with.
 - Paperclip (`~/.local/share/paperclip-ai-factory`) — the review conveyor Jarvis drives.
+
+## Author
+
+**Elimir Tilindis** — design, code, agents.
+
+Including knowledge from **Anton Evseev**: the topic-per-session control room, cards for every outward action and the agent fleet come from his XENIA AI Meetup talk (3 November 2026).
 
 Private. Personal tooling, not a product.

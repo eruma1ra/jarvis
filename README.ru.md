@@ -12,7 +12,7 @@ launchctl kickstart -k gui/$(id -u)/local.jarvis   # перезапуск
 tail -f logs/jarvis.log
 ```
 
-Файлы в `~/.config/jarvis`: `token`, `config.json`, `me.json`, `local-token`, `state.json`, `away`. В `me.json` всё личное и рабочее: почта, Slack, Jira, адреса Neuronet, кроны, правила вливания по репозиториям ([пример](me.example.json)). Свои брифы кладутся в `~/.config/jarvis/brief/`: файл оттуда важнее файла из `brief/`.
+Файлы в `~/.config/jarvis`: `token`, `config.json`, `me.json`, `local-token`, `state.json`, `away`. В `me.json` всё личное и рабочее: Slack, Jira и твои проекты в ней, адреса Neuronet, кроны, правила вливания по репозиториям ([пример](me.example.json)). Свои брифы кладутся в `~/.config/jarvis/brief/`: файл оттуда важнее файла из `brief/`.
 
 ## Команды в группе
 

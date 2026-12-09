@@ -1,9 +1,9 @@
 {
  "workRepo": "core",
- "email": "you@example.com",
  "slackId": "U00000000",
  "jiraUrl": "https://example.atlassian.net",
  "serviceDesk": "SD",
+ "jiraProjects": ["SD", "ABC"],
  "crons": { "00000000-0000-0000-0000-000000000001": "alert-watch-hourly" },
  "cronFilter": "alert-",
  "alertCron": "00000000-0000-0000-0000-000000000001",

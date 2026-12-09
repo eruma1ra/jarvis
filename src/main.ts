@@ -163,7 +163,7 @@ function said(id: string) {
 function crons(cfg: Config) {
   return async (on: boolean, ids = Object.keys(CRONS)): Promise<CronResult> => {
     const list = ids.map((id) => `${id} (${CRONS[id]})`).join(", ");
-    const prompt = `Load neuronet_cron with ToolSearch. Call it with action=list, includeDisabled=true, filter {"nameContains":"alert-"}, fields ["name","enabled"]. ` +
+    const prompt = `Load neuronet_cron with ToolSearch. Call it with action=list, includeDisabled=true, ${ME.cronFilter ? `filter {"nameContains":${JSON.stringify(ME.cronFilter)}}, ` : ""}fields ["name","enabled"]. ` +
       `For each of these jobs: ${list}: note whether it is enabled, then if that differs from ${on}, call action=update with jobId and patch {"enabled":${on}}. ` +
       `Touch no other job. Answer with JSON only: {"<jobId>":{"was":<enabled before>,"ok":<update worked or was not needed>,"note":"<short, only on failure>"}}.`;
     const text = await cronSession(cfg, prompt, (a) => cronCallAllowed(a, ids));

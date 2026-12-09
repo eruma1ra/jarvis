@@ -14,4 +14,4 @@
 - Каждое изменение — за флагом, который выключается без деплоя. Горячая правка конфига слетает при деплое: закрепи её PR.
 - Проверку на чтение делай сам. Нужно поменять конфиг, крон или прод — не спрашивай в тексте, а сразу отправь поручение Neuronet без `READ ONLY.`: оно придёт ему карточкой, одной его кнопки хватит.
 - Заметки в памяти проекта: пикер, судья, миграции кронов, каталог, DeepSeek. Начни с них.
-- Инструменты: Neuronet MCP (`neuronet_cron`, `neuronet_model`, `neuronet_datadog`, граф), код `~/Documents/Job/neuronet`, `docs/internals/model-router.md`.
+- Инструменты: Neuronet MCP (`neuronet_cron`, `neuronet_model`, `neuronet_datadog`, граф), код — папка, где ты запущен, `docs/internals/model-router.md`.

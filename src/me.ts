@@ -9,7 +9,8 @@ export type RepoRule = { land?: "queue" | "hand" | "self"; queueBases?: string[]
 export type Me = {
   /** workRepo: the folder in ~/Documents/Job where fixed topics start. */
   workRepo?: string; email?: string; slackId?: string; jiraUrl?: string; serviceDesk?: string;
-  crons?: Record<string, string>; alertCron?: string;
+  /** crons: the jobs /off and /on switch, id → name. cronFilter: a name part that narrows the list call to them. */
+  crons?: Record<string, string>; cronFilter?: string; alertCron?: string;
   neuronet?: { mcp?: string; proxy?: string; web?: string; apps?: string[] };
   repos?: Record<string, RepoRule>; checks?: { junk?: string; approval?: string };
 };

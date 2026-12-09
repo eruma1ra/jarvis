@@ -5,6 +5,7 @@
  "jiraUrl": "https://example.atlassian.net",
  "serviceDesk": "SD",
  "crons": { "00000000-0000-0000-0000-000000000001": "alert-watch-hourly" },
+ "cronFilter": "alert-",
  "alertCron": "00000000-0000-0000-0000-000000000001",
  "neuronet": {
   "mcp": "https://mcp.example.com/mcp",

@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""wait-clean <ссылка на PR>... — ждёт, пока конвейер ревью доведёт PR «до чистого», и говорит, что с каждым.
+
+For a Jarvis session that opened PRs: run it in the background and end the turn; its exit wakes the session.
+It only reads http://127.0.0.1:3211/reviews/state.json (the conveyor's own verdict, the same the hooks ask).
+Ends when every PR is settled: clean on everything, waits for the session (Codex gave up), or gone from the list.
+Ends also after WAIT_MAX_MIN (180) with what is still running. Check: wait-clean --selftest
+"""
+import json
+import os
+import sys
+import time
+import urllib.request
+
+URL = os.environ.get("JARVIS_REVIEWS", "http://127.0.0.1:3211") + "/reviews/state.json"
+GONE_AFTER = 5  # polls a PR may be missing before it counts as merged or closed: a new PR shows up within a minute
+
+
+def verdict(row, missed):
+    """(settled, line) for one PR: row is the conveyor's answer or None."""
+    if row is None:
+        return (missed >= GONE_AFTER, "нет в списке конвейера: влит, закрыт или не его PR")
+    left = row.get("left") or []
+    if not left:
+        return (True, "чисто: ревью, конфликты и проверки")
+    if row.get("state") == "ask":
+        return (True, "ЖДЁТ ТЕБЯ: Codex не справился. Осталось: " + "; ".join(left))
+    return (False, ("конвейер работает" if row.get("busy") else "в очереди конвейера") + ": " + "; ".join(left))
+
+
+def selftest():
+    assert verdict({"left": [], "state": "clean"}, 0) == (True, "чисто: ревью, конфликты и проверки")
+    assert verdict({"left": ["красные проверки"], "state": "findings"}, 0)[0] is False
+    assert verdict({"left": ["x"], "state": "ask"}, 0)[0] is True and "ЖДЁТ ТЕБЯ" in verdict({"left": ["x"], "state": "ask"}, 0)[1]
+    assert verdict(None, 1)[0] is False and verdict(None, GONE_AFTER)[0] is True
+    print("ok")
+
+
+def main(urls):
+    until, missed, fails, lines = time.time() + 60 * float(os.environ.get("WAIT_MAX_MIN", "180")), {u: 0 for u in urls}, 0, {}
+    while True:
+        try:
+            with urllib.request.urlopen(URL + "?fresh=1", timeout=30) as r:
+                data = json.load(r)
+            fails = 0
+        except Exception as e:
+            fails += 1
+            if fails >= 5:
+                return print(f"Конвейер ревью не отвечает ({e}). Состояние PR смотри сам: gh pr view <ссылка> --json statusCheckRollup,mergeable,reviews")
+            time.sleep(60)
+            continue
+        if data.get("conveyorOn") is False:
+            return print("Конвейер ревью выключен: ревью сейчас никто не ведёт. Скажи об этом владельцу одной строкой.")
+        rows, settled = {p["url"]: p for p in data.get("prs") or []}, True
+        for u in urls:
+            row = rows.get(u)
+            missed[u] = 0 if row else missed[u] + 1
+            done, lines[u] = verdict(row, missed[u])
+            settled = settled and done
+        if settled or time.time() > until:
+            print("Все PR дошли до итога." if settled else "Время ожидания вышло, конвейер ещё работает.")
+            for u in urls:
+                print(f"- {u} — {lines[u]}")
+            return
+        time.sleep(60)
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args == ["--selftest"]:
+        selftest()
+    elif not args or any(not a.startswith("https://github.com/") or "/pull/" not in a for a in args):
+        print(__doc__.strip().splitlines()[0])
+    else:
+        main([a.split("#")[0].split("?")[0].rstrip("/") for a in args])

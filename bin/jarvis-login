@@ -1,0 +1,23 @@
+#!/bin/zsh
+# Jarvis's own year-long Claude login. The Desktop app's login is not shared with it.
+# It catches the token from `claude setup-token` itself; --paste only stores a token already on screen.
+set -e
+umask 077
+f=~/.config/jarvis/claude-token
+save() {
+  local t=${1//[[:space:]]/}
+  [[ $t == sk-ant-oat* && ${#t} -gt 90 ]] || return 1
+  print -rn -- "$t" > $f
+  print "\nГотово: токен сохранён. Jarvis подхватит вход за пару минут."
+}
+if [[ $1 != --paste ]]; then
+  log=$(mktemp); trap 'rm -f $log' EXIT
+  script -q $log claude setup-token
+  # The token is printed over several lines between "year):" and "Store this token".
+  tok=$(LC_ALL=C sed -e $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' -e $'s/\x1b\\][^\a]*\a//g' -e $'s/\r//g' $log | LC_ALL=C awk '/year\):/{on=1;next} /Store this token/{exit} on')
+  save "$tok" && exit 0
+  print "Токен сам не поймал."
+fi
+print "Скопируй токен целиком, все его строки (начинается с sk-ant-oat), вставь сюда и нажми Enter:"
+read -rs tok; while IFS= read -rs -t 1 more; do tok+=$more; done
+save "$tok" || { print "\nЭто не похоже на токен целиком, ничего не записал."; exit 1; }

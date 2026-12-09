@@ -1,0 +1,36 @@
+import { expect, test } from "bun:test";
+import { inboxCard, inboxHome, parseGithub, parseMail, parseSlack, slackItems } from "../src/inbox";
+test("real shapes", () => {
+  const slack = [{ type: "text", text: JSON.stringify({ results: "# Search Results for: \n\n## Messages (2 results)\n### Result 1 of 2\nChannel: DM (ID: D0)\nParticipants: K (ID: U1), E (ID: U00000000)\nFrom: Kirill Zatsepin <k.z@x.com> (ID: U11111111) \nTime: 2026\nMessage_ts: 1793956718.556179\nPermalink: [link](https:\\/\\/example.enterprise.slack.com\\/archives\\/D0\\/p1793956718556179)\nText: \nсекрет\n\n---\n\n### Result 2 of 2\nChannel: DM (ID: D1)\nFrom: XP Bot (ID: U08)  [BOT]\nMessage_ts: 2.2\nPermalink: [link](https:\\/\\/x)\nText: \nбот\n" }) }];
+  const items = parseSlack(slack, "U00000000");
+  expect(items.length).toBe(1);
+  expect(items[0]).toMatchObject({ id: "slack-1793956718.556179", who: "Kirill Zatsepin", where: "DM", url: "https://example.enterprise.slack.com/archives/D0/p1793956718556179" });
+  expect(JSON.stringify(items)).not.toContain("секрет");
+  const mine = "https://github.com/acme/factory/pull/979";
+  const note = (id: string, reason: string, n: number) => ({ id, reason, repository: { name: "factory" }, subject: { title: "fix", url: `https://api.github.com/repos/acme/factory/pulls/${n}` } });
+  const gh = parseGithub(JSON.stringify([note("1", "mention", 979), note("2", "mention", 980), note("3", "review_requested", 979), note("4", "review_requested", 980), note("5", "ci_activity", 979)]), new Set([mine]));
+  expect(gh).toEqual([{ id: "gh-1-mention", source: "github", who: "упомянули", where: "factory", title: "fix", url: mine }]); // other people's PRs and review requests stay out
+  expect(parseMail([{ text: '<harness_mail count="1"> <message correlation_id="a1" from_email="x@y" from_harness="claude-code" sent_at="z">текст</message></harness_mail>' }])).toEqual([{ id: "mail-a1", source: "mail", who: "x@y", where: "claude-code", url: "https://app.example.com" }]);
+  const b = inboxHome(items, "12:00");
+  expect(b.rows[0]![0]!.data).toBe("i:open:slack-1793956718.556179");
+  expect(inboxCard(gh[0]!).rows[0]![0]!.label).toBe("▶️ Разобрать");
+});
+
+test("a message he already answered is done: any later message of his in a DM, one in the same thread in a channel", () => {
+  const ME = "U0";
+  const msg = (n: number, chan: string, name: string, uid: string, ts: string, thread?: string) =>
+    `### Result ${n} of 9\nChannel: ${name} (ID: ${chan})\nFrom: P <p@x.com> (ID: ${uid}) \nMessage_ts: ${ts}\nPermalink: [link](https:\\/\\/x.slack.com\\/archives\\/${chan}\\/p1${thread ? `?thread_ts=${thread}&cid=${chan}` : ""})\nText: \nт\n\n---\n\n`;
+  const raw = (...m: string[]) => [{ type: "text", text: JSON.stringify({ results: `## Messages\n${m.join("")}` }) }];
+  const asks = raw(msg(1, "D1", "DM", "U1", "100.1"), msg(2, "D2", "DM", "U2", "200.1"), msg(3, "C1", "#team", "U3", "300.1", "290.0"), msg(4, "C1", "#team", "U4", "400.1"), msg(5, "C2", "#other", "U5", "500.1"));
+  const his = raw(msg(1, "D1", "DM", ME, "150.0"), msg(2, "D2", "DM", ME, "190.0"), msg(3, "C1", "#team", ME, "310.0", "290.0"), msg(4, "C1", "#team", ME, "410.0", "400.1"), msg(5, "C2", "#other", ME, "510.0", "505.0"));
+  const got = Object.fromEntries(slackItems([asks, his], ME).map((x) => [x.id, !!x.done]));
+  expect(got).toEqual({
+    "slack-100.1": true,   // he wrote in that DM after it
+    "slack-200.1": false,  // his DM message is older
+    "slack-300.1": true,   // he replied in the same thread
+    "slack-400.1": true,   // he replied under the message itself
+    "slack-500.1": false,  // he wrote in that channel, but in another thread
+  });
+  expect(slackItems([asks, his], ME).every((x) => x.at! > 0 && x.who === "P")).toBe(true);
+  expect(slackItems([asks, asks], ME).length).toBe(5); // the same message from two searches is one item
+});

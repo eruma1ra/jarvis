@@ -339,6 +339,7 @@ test("agents: nothing starts alone, a press starts one in its topic, all at once
   expect(h.q.started.length).toBe(1);
   expect(h.tg.sent(topics.factory).at(-1)).toContain("Отменено после начала работы");
   expect(h.q.started[0].systemPrompt.append).toContain("контроль");
+  expect(h.q.started[0].systemPrompt.append).toContain("Проекты Jira владельца: SD, ABC."); // every agent knows where his tickets live
   await h.app.onUpdate(h.tg.press("a:all"));
   await h.settle();
   expect(h.tg.sent(topics.models).at(-1)).toContain("модели");

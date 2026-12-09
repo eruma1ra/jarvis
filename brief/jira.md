@@ -17,7 +17,7 @@
 
 Он нажал кнопку раздела — идёшь по шагам только по этому разделу. Команда про все тикеты: оба раздела.
 
-1. Список: `neuronet_atlassian`, action `search`, JQL `project in (<твои проекты>) AND assignee = currentUser() AND statusCategory != Done`: проекты названы в задаче обхода. Service Desk: только `project = <ключ>`. Всё остальное: остальные проекты из списка. Без проекта в JQL Neuronet поиск отклоняет.
+1. Список: `neuronet_atlassian`, action `search`, JQL `project in (<твои проекты>) AND assignee = currentUser() AND statusCategory != Done`: проекты — в строке «Проекты Jira владельца» в конце правил. Service Desk: только `project = <ключ>`. Всё остальное: остальные проекты из списка. Без проекта в JQL Neuronet поиск отклоняет.
 2. По каждому тикету собери, что сделано: PR (`gh search prs <KEY> --owner <организация>`), код, комментарии, наши сессии в `~/.claude/projects`, память Hindsight, Neuronet.
 3. Реши: закрыть, добить или оставить. Закрыть можно, только если результат увиден вживую. Не увидел — проверь сам: есть `ego-browser` и прод на чтение.
 4. Цепочка, всё на effort high:

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Cards, Question, Where } from "./cards";
 import { BROWSER, browserSites, grantable, guard, sealed, ticketWrites } from "./guard";
-import { DIR } from "./me";
+import { DIR, ME } from "./me";
 import type { Tg } from "./tg";
 
 export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[]; doneAt?: number; looked?: number; judged?: number; handoff?: string };
@@ -85,7 +85,7 @@ export const briefText = (dir: string, f: string) => readFileSync(briefPath(dir,
 export function sessions(d: SessionDeps) {
   const live = new Map<string, Live>();
   const say = (rec: Rec, text: string) => d.tg.send(rec.thread, text, undefined, { md: true }).catch((e) => d.log("send", rec.title, String(e)));
-  const brief = (rec: Rec) => [rec.brief ?? (rec.kind === "coordinator" ? "coordinator.md" : "worker.md"), "control.md"].map((f) => briefText(d.briefDir, f)).join("\n");
+  const brief = (rec: Rec) => [rec.brief ?? (rec.kind === "coordinator" ? "coordinator.md" : "worker.md"), "control.md"].map((f) => briefText(d.briefDir, f)).join("\n") + (ME.jiraProjects?.length ? `\nПроекты Jira владельца: ${ME.jiraProjects.join(", ")}.` : "");
 
   function options(rec: Rec, l: Live): Options {
     return {

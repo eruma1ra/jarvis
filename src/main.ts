@@ -16,20 +16,17 @@ import { parseGithub, parseMail, slackItems, type Item } from "./inbox";
 import { TICKET_FIELDS, parseTickets } from "./jira";
 import { cloudId, cloudResult } from "./cloud";
 import { digest, judgePrompt, newGraph, parseFixes, parseVerdict, prompt as reflectPrompt, read as readTranscript, worthALook, type Fix } from "./reflect";
-import { LOGGED_OUT, type Rec } from "./sessions";
+import { DIR, ME } from "./me";
+import { LOGGED_OUT, briefText, type Rec } from "./sessions";
 import type { CronResult } from "./switch";
 import { telegram } from "./tg";
 
 const HOME = homedir();
-const DIR = process.env.JARVIS_DIR ?? join(HOME, ".config/jarvis");
 const ROOT = dirname(import.meta.dir);
 const PATH = `${HOME}/.local/bin:${HOME}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
 const PAPERCLIP = "http://127.0.0.1:3211";
-const NEURONET_MCP = "https://mcp.neuronet.xsolla.com/mcp";
-const CRONS: Record<string, string> = {
-  "ec9e782f-9afa-4efa-9931-e72288d99c70": "alert-watch-hourly",
-  "c2f97f29-c67b-4d5a-bf4b-69b43f1466ca": "alert-status-daily-report",
-};
+const NEURONET_MCP = ME.neuronet?.mcp ?? "";
+const CRONS = ME.crons ?? {};
 const PAPERCUTS = join(homedir(), ".claude/papercuts.md");
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 const read = <T>(file: string, fallback: T): T => { try { return JSON.parse(readFileSync(join(DIR, file), "utf8")); } catch { return fallback; } };
@@ -119,7 +116,7 @@ const lines = (f: string) => { try { return readFileSync(f, "utf8").split("\n").
 function papercuts() {
   const skills = join(HOME, ".claude/skills"), proposals = join(HOME, ".claude/state/reflect/proposals");
   const big = (existsSync(skills) ? readdirSync(skills) : []).filter((s) => lines(join(skills, s, "SKILL.md")) > 300);
-  const index = lines(join(HOME, ".claude/projects/-Users-e-tilindis-Documents-Job-neuronet/memory/MEMORY.md"));
+  const index = lines(join(HOME, ".claude/projects", join(HOME, "Documents/Job/neuronet").replace(/[/.]/g, "-"), "memory/MEMORY.md"));
   const patches = existsSync(proposals) ? readdirSync(proposals).length : 0;
   return [
     ...(lines(PAPERCUTS) ? [`papercuts: ${lines(PAPERCUTS)} строк`] : []),
@@ -176,12 +173,12 @@ function crons(cfg: Config) {
   };
 }
 
-const ALERT_WATCH = "ec9e782f-9afa-4efa-9931-e72288d99c70";
+const ALERT_WATCH = ME.alertCron ?? "";
 const alerts = (cfg: Config) => () => cronSession(cfg,
   `Load neuronet_cron with ToolSearch. Call it with action=runs, jobId=${ALERT_WATCH}, limit=1, full=true. Answer with the "summary" of that entry, word for word, nothing else.`,
   (a) => a?.action === "runs" && (a.jobId ?? a.id) === ALERT_WATCH);
 
-const TICKETS_JQL = 'assignee = "e.tilindis@xsolla.com" AND statusCategory != Done ORDER BY created DESC';
+const TICKETS_JQL = `assignee = "${ME.email}" AND statusCategory != Done ORDER BY created DESC`;
 /** The model only makes the call; the list is parsed from the raw result, so no ticket text is ever retyped. */
 const tickets = (cfg: Config) => async () => {
   let raw: unknown;
@@ -193,7 +190,7 @@ const tickets = (cfg: Config) => async () => {
 };
 
 const SLACK_SEARCH = "mcp__claude_ai_Slack__slack_search_public_and_private";
-const SLACK_ME = "U0BJU7R3WAF";
+const SLACK_ME = ME.slackId ?? "";
 let polls = 0;
 /** What people want from him. Each source on its own: one that fails does not take the others with it. The models only make the calls. */
 export const inbox = (cfg: Config) => async (mail = true) => {
@@ -268,7 +265,7 @@ const reflect = (cfg: Config) => async (recs: Rec[], since: number): Promise<Fix
   if (!worthALook(g)) return [];
   const tripped = recs.filter((r) => g.samples.some((s) => s.startsWith(`${r.title} ·`)) || g.corrections.some((s) => s.startsWith(`${r.title}:`)));
   const files = [...new Set(tripped.map((r) => r.brief ?? (r.kind === "coordinator" ? "coordinator.md" : "worker.md")))].slice(0, 3);
-  const briefs = files.map((f) => `--- brief/${f}\n${readFileSync(join(ROOT, "brief", f), "utf8")}`).join("\n");
+  const briefs = files.map((f) => `--- brief/${f}\n${briefText(join(ROOT, "brief"), f)}`).join("\n");
   return parseFixes(await think(cfg, reflectPrompt(digest(g), briefs)));
 };
 

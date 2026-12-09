@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Cards, Question, Where } from "./cards";
 import { BROWSER, browserSites, grantable, guard, sealed, ticketWrites } from "./guard";
+import { DIR } from "./me";
 import type { Tg } from "./tg";
 
 export type Rec = { key: string; thread?: number; title: string; cwd: string; kind: "coordinator" | "task"; brief?: string; sessionId?: string; busy: boolean; closed?: boolean; pr?: string; self?: boolean; sites?: string[]; model?: string; at?: number; queue?: string[]; doneAt?: number; looked?: number; judged?: number; handoff?: string };
@@ -31,7 +32,7 @@ const MONTH = 30 * 24 * 3600; // ponytail: hook timeout must be a number; a mont
 const SHOW_AFTER = 30_000, SHOW_EVERY = 20_000; // a long turn gets one quiet line with what it does now
 const RU = /[а-яё]/i;
 /** His word 11-18: statuses in plain Russian, step by step. The hook below makes Bash and Agent say their step in Russian; the others get a name here. */
-const STATUS_RU = "Поле description — это строка статуса, которую Элимир видит в Telegram. Напиши её по-русски простыми словами, с глагола, что ты делаешь: «Читаю заказы за 7 дней», «Проверяю PR 1300». Повтори вызов с таким description.";
+const STATUS_RU = "Поле description — это строка статуса, которую владелец видит в Telegram. Напиши её по-русски простыми словами, с глагола, что ты делаешь: «Читаю заказы за 7 дней», «Проверяю PR 1300». Повтори вызов с таким description.";
 const STEPS: [RegExp, string][] = [
   [/^ToolSearch$/, "Подбираю инструмент"], [/^AskUserQuestion$/, "Спрашиваю тебя"], [/^Web(Search|Fetch)$/, "Ищу в интернете"], [/^(Agent|Task)$/, "Запускаю помощника"],
   [/neo4j/, "Читаю граф"], [/get_result/, "Жду ответ Neuronet"], [/^neuronet_(submit|chat)$/, "Даю поручение Neuronet"], [/slack_(send|schedule)/, "Пишу в Slack"], [/slack/i, "Читаю Slack"],
@@ -68,7 +69,7 @@ function withScripts(input: any, cwd: string | undefined, own: string) {
 
 const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
 const pass = (updatedInput: any) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, updatedInput } });
-const refusal = (said?: string) => (said ? `Элимир ответил вместо кнопки: ${said}` : "Элимир запретил это действие.");
+const refusal = (said?: string) => (said ? `Владелец ответил вместо кнопки: ${said}` : "Владелец запретил это действие.");
 
 // His word 11-13: a topic must remember like a Desktop chat does. At COMPACT tokens Claude Code folds the old talk into a detailed
 // summary by itself and the session goes on: same id, his decisions and the PR links stay. Checked on a spike: 103k -> 20k, same session.
@@ -77,10 +78,13 @@ const refusal = (said?: string) => (said ? `Элимир ответил вмес
 const COMPACT = 200_000;
 const FRESH = 450_000; // the fuse behind it: a topic that still grew past this starts over from its last report
 
+/** The owner's own copy in <config dir>/brief wins over the repo's: personal rules stay out of the repo. */
+export const briefText = (dir: string, f: string) => { const own = join(DIR, "brief", f); return readFileSync(existsSync(own) ? own : join(dir, f), "utf8"); };
+
 export function sessions(d: SessionDeps) {
   const live = new Map<string, Live>();
   const say = (rec: Rec, text: string) => d.tg.send(rec.thread, text, undefined, { md: true }).catch((e) => d.log("send", rec.title, String(e)));
-  const brief = (rec: Rec) => [rec.brief ?? (rec.kind === "coordinator" ? "coordinator.md" : "worker.md"), "control.md"].map((f) => readFileSync(join(d.briefDir, f), "utf8")).join("\n");
+  const brief = (rec: Rec) => [rec.brief ?? (rec.kind === "coordinator" ? "coordinator.md" : "worker.md"), "control.md"].map((f) => briefText(d.briefDir, f)).join("\n");
 
   function options(rec: Rec, l: Live): Options {
     return {
@@ -100,7 +104,7 @@ export function sessions(d: SessionDeps) {
           const a = await wait(rec, l, (thread, w) => d.cards.approve(thread, `${rec.title}\n${o?.decisionReason ?? name}\n\n${String(input.command ?? JSON.stringify(input)).slice(0, 700)}`, w));
           return a.yes ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: refusal(a.said) };
         }
-        if (d.autopilot?.()) return { behavior: "deny", message: "Автопилот: Элимира сейчас нет. Реши сам, возьми свой совет и отметь это в отчёте. Что нельзя откатить, не делай и напиши в отчёте." };
+        if (d.autopilot?.()) return { behavior: "deny", message: "Автопилот: владельца сейчас нет. Реши сам, возьми свой совет и отметь это в отчёте. Что нельзя откатить, не делай и напиши в отчёте." };
         const answers = await wait(rec, l, (thread, w) => d.cards.ask(thread, input.questions as Question[], `${rec.title}\n`, false, w));
         return answers ? { behavior: "allow", updatedInput: { ...input, answers } } : { behavior: "deny", message: "Вопрос отменён: работа остановлена." };
       },

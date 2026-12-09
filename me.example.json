@@ -1,0 +1,22 @@
+{
+ "workRepo": "core",
+ "email": "you@example.com",
+ "slackId": "U00000000",
+ "jiraUrl": "https://example.atlassian.net",
+ "serviceDesk": "SD",
+ "crons": { "00000000-0000-0000-0000-000000000001": "alert-watch-hourly" },
+ "alertCron": "00000000-0000-0000-0000-000000000001",
+ "neuronet": {
+  "mcp": "https://mcp.example.com/mcp",
+  "proxy": "https://desktop.example.com/v1/desktop/model-proxy",
+  "web": "https://app.example.com",
+  "apps": ["com.example.desktop.beta", "com.example.desktop"]
+ },
+ "repos": {
+  "acme/core": { "land": "hand", "queueBases": ["staging"] },
+  "acme/factory": { "land": "queue", "paperclip": "\\bAIF-\\d+" },
+  "acme/automations": { "land": "self", "mergeTag": "[no auto-merge]", "githubByHand": true },
+  "acme/apps": { "land": "self" }
+ },
+ "checks": { "junk": "^xcr/", "approval": "^Code owner review$" }
+}

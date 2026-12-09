@@ -36,8 +36,8 @@ test("an answer Telegram cannot parse still goes out as plain text", async () =>
 });
 
 test("tickets come from the raw result, the security wrapper around it is cut off", () => {
-  const body = JSON.stringify({ issues: [{ key: "XEN-1", fields: { summary: "a } b", status: { id: "3", name: "In Progress", statusCategory: { key: "indeterminate" } }, priority: { name: "Major" }, duedate: null, updated: "2026-11-06" } }], isLast: true }, null, 2);
+  const body = JSON.stringify({ issues: [{ key: "SD-1", fields: { summary: "a } b", status: { id: "3", name: "In Progress", statusCategory: { key: "indeterminate" } }, priority: { name: "Major" }, duedate: null, updated: "2026-11-06" } }], isLast: true }, null, 2);
   const raw = [{ type: "text", text: `SECURITY NOTICE: {not json}\n<<<EXTERNAL>>>\n---\n${body}\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>` }];
-  expect(parseTickets(raw)).toEqual([{ key: "XEN-1", summary: "a } b", status: "In Progress", statusId: "3", category: "indeterminate", priority: "Major", due: undefined, updated: "2026-11-06" }]);
+  expect(parseTickets(raw)).toEqual([{ key: "SD-1", summary: "a } b", status: "In Progress", statusId: "3", category: "indeterminate", priority: "Major", due: undefined, updated: "2026-11-06" }]);
   expect(() => parseTickets([{ text: "error" }])).toThrow();
 });

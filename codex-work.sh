@@ -1,6 +1,6 @@
 #!/bin/bash
 # codex-work.sh <worktree> <task> [image...]
-# One Codex worker (gpt-6.1-sol high, Elimir's personal ChatGPT login) per worktree. It remembers: the next task in the same
+# One Codex worker (gpt-6.1-sol high, the owner's personal ChatGPT login) per worktree. It remembers: the next task in the same
 # worktree resumes the same session, so a follow-up needs no retelling. It only edits files: workspace-write sandbox, no network,
 # no MCP, a home of its own with the global prompt and the skills. So it cannot commit, push or send anything; the Claude session
 # that started it reads the diff and commits. --new starts a fresh session in this worktree.

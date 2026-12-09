@@ -3,8 +3,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ME } from "./me";
 
-export const NEURONET_APP = join(homedir(), "Library/Application Support/com.xsolla.neuronet.desktop.beta");
+export const NEURONET_APP = join(homedir(), "Library/Application Support", ME.neuronet?.apps?.[0] ?? "");
 type Sh = (cmd: string[]) => Promise<{ code: number; out: string }>;
 export type DesktopChat = { id: string; title: string; busy: boolean; user: string; answer: string; at: number };
 

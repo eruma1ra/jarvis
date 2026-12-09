@@ -98,14 +98,14 @@ function bash(raw: string, self?: boolean): Verdict {
   const plain = unquoted(command);
   const parts = segments(command).map((s) => s.replace(/["'`]/g, " "));
   if (HIS_BUTTON.test(flat) || (/\b(?:gh|curl)\b/.test(flat) && PR_API.test(flat)) || parts.some((s) => CURL_GITHUB.test(s) || (apiWrites(s) && /\/pulls\b/.test(s))))
-    return { action: "deny", reason: "Вливает, ставит в очередь и открывает из драфта только Элимир. Он сам сказал влить этот PR — вызови `land`. Иначе оставь PR драфтом и скажи, что проверить." };
-  if (NOT_OURS.test(flat)) return { action: "deny", reason: "Чужие PR не ревьюим: вся работа только для Элимира." };
+    return { action: "deny", reason: "Вливает, ставит в очередь и открывает из драфта только владелец. Он сам сказал влить этот PR — вызови `land`. Иначе оставь PR драфтом и скажи, что проверить." };
+  if (NOT_OURS.test(flat)) return { action: "deny", reason: "Чужие PR не ревьюим: вся работа только для владельца." };
   if (OPEN_PR.test(flat) && !/\s(?:--draft|-d)(?:[\s=]|$)/.test(plain)) return { action: "deny", reason: "PR открывай только драфтом: `gh pr create --draft`." };
-  const noStart: Verdict = { action: "deny", reason: "Агентов запускает только Элимир кнопкой. `codex-work.sh` разрешён." };
+  const noStart: Verdict = { action: "deny", reason: "Агентов запускает только владелец кнопкой. `codex-work.sh` разрешён." };
   // His word 11-18: review to clean with no question to him. The conveyor reviews a session's PR and fixes the findings; the session waits.
-  if (/codex-pr-review\.sh/.test(flat)) return { action: "deny", reason: "Ревью Codex ведёт конвейер сам, и находки чинит он. Запусти в фоне `wait-clean <ссылка на PR>` и закончи ход строкой ⏳. Элимира нажать ревью не проси." };
+  if (/codex-pr-review\.sh/.test(flat)) return { action: "deny", reason: "Ревью Codex ведёт конвейер сам, и находки чинит он. Запусти в фоне `wait-clean <ссылка на PR>` и закончи ход строкой ⏳. Владельца нажать ревью не проси." };
   if (STARTS_AGENT.test(flat) || DETACHED.test(flat)) return noStart;
-  if (LOCAL_API.test(flat) && HTTP_WRITE.test(flat)) return { action: "deny", reason: "Службой и Paperclip управляет только Элимир кнопками." };
+  if (LOCAL_API.test(flat) && HTTP_WRITE.test(flat)) return { action: "deny", reason: "Службой и Paperclip управляет только владелец кнопками." };
   if (/\bego-browser\b/.test(flat) && HIS_TELEGRAM.test(command)) return { action: "deny", reason: "Его Telegram агентам закрыт." };
   if (CONFIG.test(flat) || (!self && writesOwn(segments(command)))) return OWN_DENY;
   if (PUSH_PROTECTED.test(flat)) return { action: "deny", reason: "Пуш в main, staging и develop запрещён: только через PR." };

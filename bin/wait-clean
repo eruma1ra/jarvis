@@ -50,7 +50,7 @@ def main(urls):
             time.sleep(60)
             continue
         if data.get("conveyorOn") is False:
-            return print("Конвейер ревью выключен: ревью сейчас никто не ведёт. Скажи об этом Элимиру одной строкой.")
+            return print("Конвейер ревью выключен: ревью сейчас никто не ведёт. Скажи об этом владельцу одной строкой.")
         rows, settled = {p["url"]: p for p in data.get("prs") or []}, True
         for u in urls:
             row = rows.get(u)

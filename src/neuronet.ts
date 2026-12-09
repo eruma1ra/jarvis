@@ -5,15 +5,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ME } from "./me";
 
 export const NEURONET_PORT = 3213;
-const UPSTREAM = "https://desktop.neuronet.xsolla.com/v1/desktop/model-proxy";
+const UPSTREAM = ME.neuronet?.proxy ?? "";
 const ANTHROPIC = "https://api.anthropic.com";
 const COOL_MS = 10 * 60_000;
 /** Anthropic answers that mean "the subscription is not here now", not "this request is wrong". */
 const DOWN = (status: number) => status === 401 || status === 403 || status === 429 || status >= 500;
 const BETAS = new Set(["interleaved-thinking-2025-05-14"]);
-const APP_DIRS = ["com.xsolla.neuronet.desktop.beta", "com.xsolla.neuronet.desktop"].map((d) => join(homedir(), "Library/Application Support", d, "neuronet/auth.json"));
+const APP_DIRS = (ME.neuronet?.apps ?? []).map((d) => join(homedir(), "Library/Application Support", d, "neuronet/auth.json"));
 
 /** The freshest desktop token on this Mac: the app rewrites it, so it is read on every request. */
 export function desktopToken(files = APP_DIRS): string {

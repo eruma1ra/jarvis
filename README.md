@@ -80,8 +80,9 @@ echo -n '<bot token>' > ~/.config/jarvis/token
 openssl rand -hex 24 > ~/.config/jarvis/local-token
 bin/jarvis-login                         # Jarvis's own year-long Claude token
 cp config.example.json ~/.config/jarvis/config.json
+cp me.example.json ~/.config/jarvis/me.json   # then put your own values in
 bun src/main.ts setup                    # once: finds group + owner, creates topics and menus (service stopped)
-cp local.jarvis.plist ~/Library/LaunchAgents/
+sed "s|/Users/you|$HOME|g" local.jarvis.plist > ~/Library/LaunchAgents/local.jarvis.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.jarvis.plist
 ```
 
@@ -96,7 +97,9 @@ Two flags in `config.json` decide how Claude is reached:
 
 `setup` writes `ownerId`, `groupId` and `topics` itself — leave them out; a prefilled topic id is never created.
 
-`~/.config/jarvis/` holds `token`, `local-token`, `claude-token`, `config.json` ([example](config.example.json)), `state.json`, `away`. None of it is in git, and no session may read it.
+`~/.config/jarvis/` holds `token`, `local-token`, `claude-token`, `config.json` ([example](config.example.json)), `me.json` ([example](me.example.json)), `state.json`, `away`. None of it is in git, and no session may read it.
+
+`me.json` holds who you are and which company systems you work with: email, Slack id, Jira, Neuronet addresses, cron jobs, and per-repo merge rules. Your own agent briefs go to `~/.config/jarvis/brief/`: a file there wins over the one in `brief/`.
 
 Post to a topic from any script:
 

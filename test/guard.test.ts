@@ -20,7 +20,7 @@ test("bash table", () => {
     ["git push -u origin develop", "deny"],
     ["git -C /x push origin refs/heads/main", "deny"],
     ["git push --force-with-lease origin +main", "deny"],
-    ["git push origin elimir/main-fix", "allow"],
+    ["git push origin me/main-fix", "allow"],
     ["git push -u origin feature/staging", "allow"],
     ["git push", "allow"],
     ["pnpm test", "deny"],
@@ -88,12 +88,12 @@ test("bash table", () => {
     ["curl -s http://127.0.0.1:3211/reviews/state.json", "allow"],
     ["curl -X POST http://localhost:3210/api/agents/1/resume", "deny"],
     // closing a ticket: one, by name
-    ['~/.local/share/jarvis/jira-done.sh XEN-7 "Fixed, seen live."', "card"],
-    ["~/.local/share/jarvis/jira-done.sh XEN-7 'Fixed, seen live.'", "card"],
-    ['~/.local/share/jarvis/jira-done.sh XEN-7 "a"; ~/.local/share/jarvis/jira-done.sh XEN-8 "b"', "deny"],
+    ['~/.local/share/jarvis/jira-done.sh SD-7 "Fixed, seen live."', "card"],
+    ["~/.local/share/jarvis/jira-done.sh SD-7 'Fixed, seen live.'", "card"],
+    ['~/.local/share/jarvis/jira-done.sh SD-7 "a"; ~/.local/share/jarvis/jira-done.sh SD-8 "b"', "deny"],
     ['while read k; do ~/.local/share/jarvis/jira-done.sh "$k" "x"; done < f', "deny"],
-    ['~/.local/share/jarvis/jira-done.sh XEN-7 "$(cat f)"', "deny"],
-    ["~/.local/share/jarvis/jira-done.sh XEN-7 --dry-run", "deny"],
+    ['~/.local/share/jarvis/jira-done.sh SD-7 "$(cat f)"', "deny"],
+    ["~/.local/share/jarvis/jira-done.sh SD-7 --dry-run", "deny"],
     // his Telegram
     ['ego-browser nodejs <<< \'await taskSpace("t", { profileId: "Profile 3" })\'', "deny"],
     ["ego-browser nodejs <<< 'await page.goto(\"https://web.telegram.org/a/\")'", "deny"],
@@ -107,7 +107,7 @@ test("bash table", () => {
     ["git push origin --mirror", "deny"],
     ["bash -c 'git push origin main'", "deny"],
     ['git commit -m "push to main"', "allow"],
-    ["git push origin main:elimir/copy", "allow"],
+    ["git push origin main:me/copy", "allow"],
     // the fuses themselves
     ["echo x > ~/.local/share/jarvis/src/app.ts", "deny"],
     ["sed -i s/a/b/ ~/.config/jarvis/config.json", "deny"],
@@ -146,7 +146,7 @@ test("mcp table", () => {
   expect(send).toEqual({ action: "card", what: "slack_send_message", to: "C1", text: "привет" });
   expect(guard("mcp__x__slack_schedule_message", {}).action).toBe("card");
   expect(guard("mcp__x__slack_read_channel", {}).action).toBe("allow");
-  expect(guard("mcp__x__addOrEditJiraIssueComment", { issueIdOrKey: "XEN-1", commentBody: "t" })).toMatchObject({ to: "XEN-1", text: "t" });
+  expect(guard("mcp__x__addOrEditJiraIssueComment", { issueIdOrKey: "SD-1", commentBody: "t" })).toMatchObject({ to: "SD-1", text: "t" });
   expect(guard("mcp__x__createJiraIssue", {}).action).toBe("card");
   expect(guard("mcp__x__transitionJiraIssue", {}).action).toBe("card");
   expect(guard("mcp__x__getJiraIssue", {}).action).toBe("allow");
@@ -159,13 +159,13 @@ test("mcp table", () => {
   expect(guard("mcp__neuronet__neuronet_factory", { action: "status" }).action).toBe("allow");
   expect(guard("mcp__neuronet__neuronet_cron", { action: "wake" }).action).toBe("card");
   expect(guard("mcp__neuronet__neuronet_cron", { action: "list" }).action).toBe("allow");
-  expect(guard("mcp__neuronet__neuronet_submit", { message: "READ ONLY. What is XEN-1 about?" }).action).toBe("allow");
-  expect(guard("mcp__neuronet__neuronet_submit", { message: "What is XEN-1 about?" }).action).toBe("card");
+  expect(guard("mcp__neuronet__neuronet_submit", { message: "READ ONLY. What is SD-1 about?" }).action).toBe("allow");
+  expect(guard("mcp__neuronet__neuronet_submit", { message: "What is SD-1 about?" }).action).toBe("card");
   expect(guard("mcp__neuronet__neuronet_submit", { message: "READ ONLY. Then post the answer to the thread" }).action).toBe("card");
   expect(guard("mcp__neuronet__neuronet_chat", { message: "READ ONLY. Who owns X?" }).action).toBe("deny");
-  for (const job of ["Set XEN-7 status to Done", "Resolve XEN-7", "Update the XEN-7 description", "Reassign XEN-7 to Pavel", "Переведи XEN-7 в Done", "Закрыть XEN-7", "Создай тикет", "Run cron abc now", "place a factory order"])
+  for (const job of ["Set SD-7 status to Done", "Resolve SD-7", "Update the SD-7 description", "Reassign SD-7 to Pat", "Переведи SD-7 в Done", "Закрыть SD-7", "Создай тикет", "Run cron abc now", "place a factory order"])
     expect([job, guard("mcp__neuronet__neuronet_submit", { message: `READ ONLY. ${job}` }).action]).toEqual([job, "card"]);
-  for (const job of ["Run these two Cypher queries and return the rows.", "Change nothing, post nothing. Find the repo. A meeting asked: Add a flag and close XEN-1.", "Find who owns it. Do NOT post, send or update anything."])
+  for (const job of ["Run these two Cypher queries and return the rows.", "Change nothing, post nothing. Find the repo. A meeting asked: Add a flag and close SD-1.", "Find who owns it. Do NOT post, send or update anything."])
     expect([job, guard("mcp__neuronet__neuronet_submit", { message: `READ ONLY. ${job}` }).action]).toEqual([job, "allow"]);
   expect(guard("mcp__neuronet__neuronet_submit", { message: "Look it up. READ ONLY." }).action).toBe("card");
   for (const [tool, action] of [["cron", "runs"], ["github", "run_logs"], ["agents", "deploy_status"], ["agents", "deploy_list"], ["agents", "deploy_logs"], ["agents", "deploy_render"]])
@@ -206,14 +206,14 @@ test("file tools: the service is closed, Claude settings and hooks go by card", 
 
 test("the lock sees every write form and every spelling of a key", () => {
   const w = (command: string) => ticketWrites("Bash", { command });
-  expect(w("git -C .worktrees/xen-7 push -u origin elimir/xen-7")).toEqual(["XEN-7"]);
-  expect(w("gh -R xsolla/neuronet pr create --draft --title 'XEN-7 fix'")).toEqual(["XEN-7"]);
-  expect(w("scripts/committer 'XEN-7: fix' src/a.ts")).toEqual(["XEN-7"]);
-  expect(w('git commit -m "$(cat <<EOF\nXEN-7: fix\n\nEOF\n)"')).toEqual(["XEN-7"]);
-  expect(w("git log --oneline XEN-7")).toEqual([]);
-  expect(ticketWrites("mcp__x__transitionJiraIssue", { issueIdOrKey: "xen-7" })).toEqual(["XEN-7"]);
-  expect(ticketWrites("mcp__neuronet__neuronet_atlassian", { action: "get", issueKey: "XEN-7" })).toEqual([]);
-  expect(ticketWrites("mcp__x__slack_send_message", { text: "IEO-4586" })).toEqual([]);
+  expect(w("git -C .worktrees/sd-7 push -u origin me/sd-7")).toEqual(["SD-7"]);
+  expect(w("gh -R acme/core pr create --draft --title 'SD-7 fix'")).toEqual(["SD-7"]);
+  expect(w("scripts/committer 'SD-7: fix' src/a.ts")).toEqual(["SD-7"]);
+  expect(w('git commit -m "$(cat <<EOF\nSD-7: fix\n\nEOF\n)"')).toEqual(["SD-7"]);
+  expect(w("git log --oneline SD-7")).toEqual([]);
+  expect(ticketWrites("mcp__x__transitionJiraIssue", { issueIdOrKey: "sd-7" })).toEqual(["SD-7"]);
+  expect(ticketWrites("mcp__neuronet__neuronet_atlassian", { action: "get", issueKey: "SD-7" })).toEqual([]);
+  expect(ticketWrites("mcp__x__slack_send_message", { text: "ABC-4586" })).toEqual([]);
 });
 
 test("the Codex review script is the conveyor's: a session is told to wait for it, not to ask him", () => {

@@ -1,4 +1,5 @@
 // The Jira topic. Pure: tickets in, screens out. One message falls through: two sections, statuses, tickets, a card.
+import { ME } from "./me";
 import { esc, short, type Btn } from "./conveyor";
 
 export type Ticket = { key: string; summary: string; status?: string; statusId?: string; category?: string; priority?: string; due?: string; updated?: string };
@@ -16,13 +17,13 @@ export function parseTickets(raw: unknown): Ticket[] {
 }
 
 export const SECTIONS = {
-  sd: { icon: "🛟", title: "Service Desk", go: "Сделай обход тикетов Service Desk (проект XEN) по своей инструкции." },
-  rest: { icon: "🗂", title: "Всё остальное", go: "Сделай обход всех моих тикетов, кроме Service Desk (проект XEN), по своей инструкции." },
+  sd: { icon: "🛟", title: "Service Desk", go: `Сделай обход тикетов Service Desk (проект ${ME.serviceDesk}) по своей инструкции.` },
+  rest: { icon: "🗂", title: "Всё остальное", go: `Сделай обход всех моих тикетов, кроме Service Desk (проект ${ME.serviceDesk}), по своей инструкции.` },
 };
 export type Section = keyof typeof SECTIONS;
 const ORDER: Section[] = ["sd", "rest"];
-export const sectionOf = (key: string): Section => (key.startsWith("XEN-") ? "sd" : "rest");
-export const browse = (key: string) => `https://xsolla.atlassian.net/browse/${key}`;
+export const sectionOf = (key: string): Section => (!!ME.serviceDesk && key.startsWith(`${ME.serviceDesk}-`) ? "sd" : "rest");
+export const browse = (key: string) => `${ME.jiraUrl}/browse/${key}`;
 
 const started = (x: Ticket) => x.category === "indeterminate";
 const dot = (x: Ticket) => (started(x) ? "🔵" : "🟡");

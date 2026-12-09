@@ -1,5 +1,6 @@
 // Входящие: what people want from him, from Slack, GitHub, Jira and Neuronet mail. Pure: raw answers in, items and screens out.
 // Telegram is someone else's server, so an item carries who, where and a link, never the text of a message.
+import { ME } from "./me";
 import { esc, short, type Btn } from "./conveyor";
 
 /** at: when it came, in seconds. done: he already answered it, so it leaves the list and never pings. */
@@ -46,7 +47,7 @@ export function parseGithub(out: string, mine: Set<string>): Item[] {
 /** Neuronet mail between sessions and colleagues. The body is untrusted data and stays out. */
 export const parseMail = (raw: unknown): Item[] =>
   [...String(text(raw) || raw || "").matchAll(/<message correlation_id="([^"]+)" from_email="([^"]+)" from_harness="([^"]+)"/g)]
-    .map((m) => ({ id: `mail-${m[1]}`, source: "mail" as const, who: m[2]!, where: m[3]!, url: "https://neuronet.xsolla.com" }));
+    .map((m) => ({ id: `mail-${m[1]}`, source: "mail" as const, who: m[2]!, where: m[3]!, url: ME.neuronet?.web ?? "" }));
 
 const line = (x: Item) => `${ICON[x.source]} ${short(x.title ? `${x.where} ${x.title}` : `${x.who} · ${x.where}`, 30)}`;
 

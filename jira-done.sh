@@ -1,22 +1,23 @@
 #!/bin/bash
 # jira-done.sh <KEY> "<English comment>" [--dry-run]
-# Moves one of Elimir's own tickets to Done with the comment, in one step. His click on the Jarvis card is the yes:
+# Moves one of the owner's own tickets to Done with the comment, in one step. His click on the Jarvis card is the yes:
 # the service sets JARVIS_OK only after it. Runs in ego lite, the only local Jira login. Exit 5: not his ticket. Exit 126: no press.
 set -euo pipefail
 KEY="${1:?key}"; COMMENT="${2:?comment}"; DRY="${3:-}"
+JIRA="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["jiraUrl"])' "${JARVIS_DIR:-$HOME/.config/jarvis}/me.json")"
 [[ "$KEY" =~ ^[A-Z][A-Z0-9]+-[0-9]+$ ]] || { echo "bad key: $KEY" >&2; exit 2; }
 [[ "$COMMENT" == -* ]] && { echo "a flag where the comment goes: $COMMENT" >&2; exit 2; }
-[ -n "${JARVIS_OK:-}" ] || [ "$DRY" = "--dry-run" ] || { echo "Закрывает только кнопка Элимира на карточке." >&2; exit 126; }
-export KEY COMMENT DRY
+[ -n "${JARVIS_OK:-}" ] || [ "$DRY" = "--dry-run" ] || { echo "Закрывает только кнопка владельца на карточке." >&2; exit 126; }
+export KEY COMMENT DRY JIRA
 SCRIPT="$(python3 - <<'PY'
 import json, os
 print(f"""const KEY = {json.dumps(os.environ['KEY'])}, COMMENT = {json.dumps(os.environ['COMMENT'])}, DRY = {json.dumps(bool(os.environ['DRY']))};
-const ME = "712020:9d6a83f6-38a7-401f-a6c0-c722617f76e1";
 const task = await taskSpace("jira done {os.getpid()}", {{ profileId: "Profile 2" }});
 const page = task.page("p1");
 const json = {{ "Content-Type": "application/json" }};
 try {{
-  await page.goto("https://xsolla.atlassian.net/rest/api/3/myself", {{ waitUntil: "domcontentloaded" }});
+  await page.goto({json.dumps(os.environ['JIRA'] + "/rest/api/3/myself")}, {{ waitUntil: "domcontentloaded" }});
+  const ME = JSON.parse((await page.fetch("/rest/api/3/myself")).body).accountId;
   const issue = await page.fetch(`/rest/api/3/issue/${{KEY}}?fields=assignee,status`);
   if (!issue.ok) throw new Error(`read ${{KEY}}: ${{issue.status}}`);
   const f = JSON.parse(issue.body).fields;

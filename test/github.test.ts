@@ -40,10 +40,10 @@ test("one request reads every PR, one that fails leaves the others, a new login 
     return Response.json({ data: { p0: { pullRequest: pr([]) }, p1: null }, errors: [{ message: "not found" }] });
   } });
   const hub = github(async () => `t${++tokens}`, `http://127.0.0.1:${srv.port}`);
-  const got = await hub.read(["https://github.com/xsolla/a/pull/1", "https://github.com/xsolla/b/pull/2"]);
-  expect([...got.keys()]).toEqual(["https://github.com/xsolla/a/pull/1"]);
+  const got = await hub.read(["https://github.com/acme/a/pull/1", "https://github.com/acme/b/pull/2"]);
+  expect([...got.keys()]).toEqual(["https://github.com/acme/a/pull/1"]);
   expect(bodies.length).toBe(1);
-  expect(bodies[0]).toContain(`p1:repository(owner:"xsolla",name:"b")`);
+  expect(bodies[0]).toContain(`p1:repository(owner:"acme",name:"b")`);
   expect(seen).toEqual(["bearer t1", "bearer t2"]);
   expect(await hub.ready("PR_1")).toEqual({ ok: true, out: "" });
   expect(await hub.enqueue("BAD", "abc")).toEqual({ ok: false, out: "nope" });

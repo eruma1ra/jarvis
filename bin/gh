@@ -29,17 +29,17 @@ author() {
   "$REAL" pr view ${who[@]+"${who[@]}"} ${repo[@]+"${repo[@]}"} --json author -q .author.login 2>/dev/null
 }
 case "${words[*]}" in
-  "pr merge"|"pr ready"|"pr close"|"pr reopen") stop "это делает только Элимир кнопкой в Telegram." ;;
+  "pr merge"|"pr ready"|"pr close"|"pr reopen") stop "это делает только владелец кнопкой в Telegram." ;;
   "pr create"|"pr new") [[ "$all" == *" --draft "* || "$all" == *" -d "* ]] || stop "PR открывай только драфтом: gh pr create --draft." ;;
-  "pr review") stop "чужие PR не ревьюим: вся работа только для Элимира." ;;
+  "pr review") stop "чужие PR не ревьюим: вся работа только для владельца." ;;
   "pr comment"|"pr edit")
     [ -n "${JARVIS_OK:-}" ] || stop "это уходит от его имени: нужна его кнопка, вызывай gh прямой командой, служба покажет карточку."
-    [ "$(author)" = "$OWNER" ] || stop "чужие PR не трогаем: вся работа только для Элимира." ;;
+    [ "$(author)" = "$OWNER" ] || stop "чужие PR не трогаем: вся работа только для владельца." ;;
   "issue comment"|"issue create"|"issue close"|"issue edit"|"issue reopen") [ -n "${JARVIS_OK:-}" ] || stop "это уходит от его имени: нужна его кнопка, вызывай gh прямой командой, служба покажет карточку." ;;
-  "repo delete"|"repo edit"|"repo archive"|"repo rename"|"repo create"|"secret set"|"secret delete"|"variable set"|"release create"|"release delete"|"workflow run"|"workflow enable"|"workflow disable") stop "это меняет репозиторий: только Элимир." ;;
+  "repo delete"|"repo edit"|"repo archive"|"repo rename"|"repo create"|"secret set"|"secret delete"|"variable set"|"release create"|"release delete"|"workflow run"|"workflow enable"|"workflow disable") stop "это меняет репозиторий: только владелец." ;;
   api*)
     case "$all" in
-      *enqueuePullRequest*|*enablePullRequestAutoMerge*|*mergePullRequest*|*markPullRequestReadyForReview*|*createPullRequest*|*mergeBranch*|*/merge\ *|*/merges\ *) stop "это делает только Элимир кнопкой в Telegram." ;;
+      *enqueuePullRequest*|*enablePullRequestAutoMerge*|*mergePullRequest*|*markPullRequestReadyForReview*|*createPullRequest*|*mergeBranch*|*/merge\ *|*/merges\ *) stop "это делает только владелец кнопкой в Telegram." ;;
     esac
     if [ -z "${JARVIS_OK:-}" ] && { [[ "$all" =~ \ (-X|--method)[=\ ]?(POST|PUT|PATCH|DELETE)\  ]] || [[ "$all" == *mutation* ]] || { [[ "$all" != *" graphql "* ]] && ! [[ "$all" =~ \ (-X|--method)[=\ ]?GET\  ]] && [[ "$all" =~ \ (-f|--field|--raw-field|--input) ]]; }; }; then
       stop "gh api на запись: только через карточку."

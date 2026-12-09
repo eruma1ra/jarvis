@@ -1,6 +1,7 @@
 // PR conveyor. decide() and board() are pure; tick() turns the answers into actions. Quiet by design:
 // reviews and fixes run in the background. The only message is "this PR is clean". Everything else lives in the list.
 import type { Hub, PrRead } from "./github";
+import { ME } from "./me";
 import { esc } from "./tg";
 
 export type Pr = {
@@ -22,15 +23,14 @@ export type Act = { do: "reviews" } | { do: "card"; kind: string; text: string; 
 
 const BUSY_STATES = new Set(["running", "fixing", "queued", "fixq"]);
 const RED = new Set(["FAILURE", "ERROR"]);
-const NEURONET = "xsolla/neuronet";
-const ATF = "xsolla/ai-task-factory";
-const AUTOMATIONS = "xsolla/neuronet-automations";
-const SELF_MERGING = new Set([AUTOMATIONS, "xsolla/mini-apps"]);
+const rule = (pr: Pr) => ME.repos?.[pr.repo] ?? {};
+const selfMerging = (pr: Pr) => rule(pr).land === "self";
 export const SENSITIVE = /^(\.deploy\/|\.github\/)|whitelist|secret/i;
 const CI_PATH = /^(\.github\/|scripts\/ci\/)/;
-const JUNK = /^xcr\/|xsolla code review/i;              // budget of $100 per repo runs out: red means nothing
+const never = /(?!)/;
+const JUNK = ME.checks?.junk ? new RegExp(ME.checks.junk, "i") : never;      // a check whose red means nothing, like a review bot out of budget
 const SECURITY = /secret scan|wiz .*scanner|security/i;  // counts even when GitHub does not require it
-const APPROVAL = /^Code WorkType review$/;               // not a test: waits for an independent CODEOWNER approval
+const APPROVAL = ME.checks?.approval ? new RegExp(ME.checks.approval) : never; // not a test: waits for an independent CODEOWNER approval
 
 /** Only required and security checks count. Aikido and the like are advisory; red there means nothing. */
 export function gateOf(all: Check[], required: Check[]): { gate: Gate; red: string[] } {
@@ -58,9 +58,10 @@ const wantsFacts = (pr: Pr) => isReady(pr) || (pr.state === "clean" && pr.mergea
 
 /** How a PR gets into its base. null: it lands by itself, or by hand on GitHub (a release to main is a merge commit). */
 export function landing(pr: Pr): "queue" | "merge" | null {
-  if (pr.repo === ATF || (pr.repo === NEURONET && pr.baseRefName === "staging")) return "queue";
-  if (pr.repo === NEURONET || pr.repo === "xsolla/mini-apps" || (pr.repo === AUTOMATIONS && !/\[no auto-merge\]/i.test(pr.title))) return null; // the tag means something only in automations
-  return "merge";
+  const r = rule(pr);
+  if (r.land === "queue" || r.queueBases?.includes(pr.baseRefName)) return "queue";
+  if (r.mergeTag && pr.title.toLowerCase().includes(r.mergeTag.toLowerCase())) return "merge"; // the tag turns the repo's auto-merge off
+  return r.land === "hand" || r.land === "self" ? null : "merge";
 }
 export const canLand = (pr: Pr) => isReady(pr) && !pr.isDraft && gate(pr) !== "approval";
 /** Clean and mergeable, and only XCR stands in the way: 🚀 can never land it, ⚡ can. */
@@ -93,10 +94,10 @@ const seenWarning = (btns: Btn[], pr: Pr, ns: string, warn: string) => btns.map(
 
 /** What a clean, green PR can do next, in words. */
 export function nextStep(pr: Pr) {
-  if (pr.isDraft) return SELF_MERGING.has(pr.repo) && !landing(pr) ? "Откроешь из драфта, и он вольётся сам." : "Можно открывать из драфта.";
+  if (pr.isDraft) return selfMerging(pr) && !landing(pr) ? "Откроешь из драфта, и он вольётся сам." : "Можно открывать из драфта.";
   if (gate(pr) === "approval") return "Нужен апрув CODEOWNER.";
   const how = landing(pr);
-  return how === "queue" ? "Можно в очередь." : how === "merge" ? "Можно вливать." : SELF_MERGING.has(pr.repo) ? "Вольётся сам." : "Вливай на GitHub.";
+  return how === "queue" ? "Можно в очередь." : how === "merge" ? "Можно вливать." : selfMerging(pr) ? "Вольётся сам." : "Вливай на GitHub.";
 }
 
 /** "Clean" by a person's approval is said as it is: who approved, and what stays open under it. */
@@ -105,7 +106,7 @@ const verdict = (pr: Pr) => (pr.approved ? `одобрил ${esc(pr.approved)}${
 export function decide(pr: Pr, facts?: Facts): Act[] {
   if (pr.isInMergeQueue || BUSY_STATES.has(pr.state) || pr.busy || pr.jobFailed) return [];
   if (pr.paperclip && !isReady(pr)) return []; // two fixers on one PR fight
-  // Every PR of his, xsolla/neuronet too: his standing request of 2026-11-06, made knowing its AGENTS.md rule.
+  // Every PR of his, in every repo: his standing request.
   if (pr.state === "findings" || pr.state === "none" || pr.state === "stale") return [{ do: "reviews" }];
   if (pr.state === "ask") return []; // Codex handed a comment back: no question to him (his word 11-12), it waits in the list for 🛠, and Claude asks him if a choice is really his
   if (pr.mergeable === "CONFLICTING") return [];
@@ -115,7 +116,7 @@ export function decide(pr: Pr, facts?: Facts): Act[] {
     return [{ do: "card", kind: "bypass", text: `✅ ${link(pr)} ${verdict(pr)}\n${esc(short(pr.title, 80))}\n${why} Можно байпас.${warn}`, buttons: [{ label: "⚡ Байпас", data: bypassData(pr, "pr"), style: "danger" }] }];
   }
   if (!isReady(pr) || !facts) return []; // waiting for CI, or no facts: no card
-  const step = facts.github && !landing(pr) && pr.repo === AUTOMATIONS ? "Сам не вольётся: .github идёт только руками. Вливай на GitHub." : nextStep(pr);
+  const step = facts.github && !landing(pr) && rule(pr).githubByHand ? "Сам не вольётся: .github идёт только руками. Вливай на GitHub." : nextStep(pr);
   const buttons = seenWarning(moves(pr, false, "pr"), pr, "pr", warn);
   return [{ do: "card", kind: "ready", text: `✅ ${link(pr)} ${verdict(pr)}\n${esc(short(pr.title, 80))}\n${step}${warn}`, buttons }];
 }
@@ -137,7 +138,7 @@ export function bucket(pr: Pr): Bucket {
   return "work";
 }
 const ORDER: Bucket[] = ["ready", "stuck", "work", "queue"];
-const MANY_ROUNDS = 5; // Anton: three rounds are usually enough, more than five is a signal. A mark only: nothing stops.
+const MANY_ROUNDS = 5; // three rounds are usually enough, more than five is a signal. A mark only: nothing stops.
 const BADGE: Record<Bucket, string> = { ready: "🟢", stuck: "🔴", work: "🔵", queue: "🟡" };
 
 /** The PR list: one button per PR with its number and title. Status and moves live on the PR's own card. */
@@ -229,7 +230,8 @@ export async function openPrs(paperclip: string, hub: Hub, read: Read = {}) {
   const urls = read.cached ? [] : j.prs.map((p) => p.url).filter((u) => !read.fresh || read.fresh.includes(u));
   const got = urls.length ? await hub.read(urls).catch(() => new Map<string, PrRead>()) : new Map<string, PrRead>();
   for (const pr of j.prs) {
-    pr.paperclip = !!j.conveyorOn && pr.repo === ATF && /\bAIF-\d+/.test(pr.title);
+    const coder = rule(pr).paperclip;
+    pr.paperclip = !!j.conveyorOn && !!coder && new RegExp(coder).test(pr.title);
     const r = got.get(pr.url), old = known.get(pr.url);
     if (r?.head === pr.head && !r.moreChecks) {
       Object.assign(pr, gateOf(r.checks, r.checks.filter((c) => r.required.includes(c.name))), { id: r.id, facts: factsOf(r) });

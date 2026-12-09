@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { board, bucket, canBypass, decide, gateOf, moves, phase, prCard, tick, type Pr } from "../src/conveyor";
 
 const pr = (o: Partial<Pr> = {}): Pr => ({
-  url: "https://github.com/xsolla/ai-task-factory/pull/1", repo: "xsolla/ai-task-factory", number: 1, title: "t", isDraft: false,
+  url: "https://github.com/acme/factory/pull/1", repo: "acme/factory", number: 1, title: "t", isDraft: false,
   isInMergeQueue: false, mergeable: "MERGEABLE", ci: "SUCCESS", reviewDecision: null, baseRefName: "main", head: "abc",
   state: "clean", rounds: 1, busy: null, jobFailed: false, ...o,
 });
 const facts = { id: "PR_1", sensitive: false, needsHuman: false };
 const kinds = (p: Pr, f?: typeof facts) => decide(p, f).map((a) => (a.do === "card" ? `card:${a.kind}${a.buttons?.length ? `:${a.buttons.map((b) => b.label).join("+")}` : ""}` : a.do));
-const NN = { repo: "xsolla/neuronet", baseRefName: "staging" };
+const NN = { repo: "acme/core", baseRefName: "staging" };
 const LAND = "🚀 Merge when ready";
 const QUEUE = `card:ready:${LAND}`;
 const DRAFT = `card:ready:📂 Из драфта+${LAND}`;
@@ -22,7 +22,7 @@ test("decide table: quiet unless a PR is ready or needs him", () => {
     [{ state: "fixq" }, facts, []],
     [{ busy: "другая сессия" }, facts, []],
     [{ state: "none" }, undefined, ["reviews"]],
-    [{ state: "stale", repo: "xsolla/mini-apps" }, undefined, ["reviews"]],
+    [{ state: "stale", repo: "acme/apps" }, undefined, ["reviews"]],
     [{ state: "none", ...NN }, undefined, ["reviews"]],
     [{ state: "stale", ...NN }, undefined, ["reviews"]],
     [{ state: "findings", ...NN }, undefined, ["reviews"]],
@@ -41,12 +41,12 @@ test("decide table: quiet unless a PR is ready or needs him", () => {
     [{ ...NN }, { ...facts, needsHuman: true }, [QUEUE]],
     [{ ...NN, isDraft: true }, facts, [DRAFT]],
     [{ gate: "approval" }, facts, [QUEUE]],
-    [{ repo: "xsolla/ai-task-factory", gate: "pass" }, facts, [QUEUE]],
-    [{ repo: "xsolla/neuronet-automations" }, facts, ["card:ready"]],
-    [{ repo: "xsolla/neuronet-automations", title: "[no auto-merge] x" }, facts, [QUEUE]],
-    [{ repo: "xsolla/neuronet", baseRefName: "main" }, facts, ["card:ready"]],
-    [{ repo: "xsolla/mini-apps" }, facts, ["card:ready"]],
-    [{ repo: "xsolla/other" }, facts, [QUEUE]],
+    [{ repo: "acme/factory", gate: "pass" }, facts, [QUEUE]],
+    [{ repo: "acme/automations" }, facts, ["card:ready"]],
+    [{ repo: "acme/automations", title: "[no auto-merge] x" }, facts, [QUEUE]],
+    [{ repo: "acme/core", baseRefName: "main" }, facts, ["card:ready"]],
+    [{ repo: "acme/apps" }, facts, ["card:ready"]],
+    [{ repo: "acme/other" }, facts, [QUEUE]],
     [{ paperclip: true, state: "none" }, undefined, []],
     [{ paperclip: true, state: "findings" }, undefined, []],
     [{ paperclip: true, ci: "FAILURE" }, undefined, []],
@@ -68,8 +68,8 @@ test("gate: only required and security checks count", () => {
     [[c("lint", "pending"), c("Aikido", "fail")], ["lint"], "pending"],
     [[c("lint", "pass"), c("Wiz SAST Scanner", "fail")], ["lint"], "fail"],
     [[c("lint", "pass"), c("Wiz SAST Scanner", "pending")], ["lint"], "pending"],
-    [[c("Secret scan", "pass"), c("Code WorkType review", "fail")], ["Secret scan", "Code WorkType review"], "approval"],
-    [[c("Runtime unit", "fail"), c("Code WorkType review", "fail")], ["Runtime unit", "Code WorkType review"], "fail"],
+    [[c("Secret scan", "pass"), c("Code owner review", "fail")], ["Secret scan", "Code owner review"], "approval"],
+    [[c("Runtime unit", "fail"), c("Code owner review", "fail")], ["Runtime unit", "Code owner review"], "fail"],
     [[c("Type-check (pnpm build)", "pass"), c("All PR checks green", "skipping")], ["Type-check (pnpm build)", "All PR checks green"], "pass"],
     [[c("optional", "fail")], [], "pass"],
   ];
@@ -105,19 +105,19 @@ test("bucket table", () => {
 });
 
 test("board: one button per PR with its number and title, a key without the clock", () => {
-  const prs = [pr({ number: 8, state: "findings", url: "https://github.com/xsolla/ai-task-factory/pull/8", title: "чинит", isDraft: true }), pr({ ...NN, number: 7, url: "https://github.com/xsolla/neuronet/pull/7", title: "готов" })];
-  const a = board(prs, "12:00", ["https://github.com/xsolla/neuronet/pull/7"]), b = board(prs, "12:05", ["https://github.com/xsolla/neuronet/pull/7"]);
+  const prs = [pr({ number: 8, state: "findings", url: "https://github.com/acme/factory/pull/8", title: "чинит", isDraft: true }), pr({ ...NN, number: 7, url: "https://github.com/acme/core/pull/7", title: "готов" })];
+  const a = board(prs, "12:00", ["https://github.com/acme/core/pull/7"]), b = board(prs, "12:05", ["https://github.com/acme/core/pull/7"]);
   expect(a.text).toContain("Мои PR: 2");
-  expect(a.rows.map((r) => r[0]!.label)).toEqual(["🟢⏳ neuronet#7 готов", "🔵📂 ai-task-factory#8 чинит", "🔄 Обновить"]);
-  expect(a.rows[0]![0]!.data).toBe("u:open:xsolla/neuronet#7");
-  expect(new TextEncoder().encode(board([pr({ repo: "xsolla/neuronet-automations", number: 16024 })], "x").rows[0]![0]!.data!).length).toBeLessThan(64);
+  expect(a.rows.map((r) => r[0]!.label)).toEqual(["🟢⏳ core#7 готов", "🔵📂 factory#8 чинит", "🔄 Обновить"]);
+  expect(a.rows[0]![0]!.data).toBe("u:open:acme/core#7");
+  expect(new TextEncoder().encode(board([pr({ repo: "acme/automations", number: 16024 })], "x").rows[0]![0]!.data!).length).toBeLessThan(64);
   expect(a.key).toBe(b.key);
   expect(board([], "12:00").text).toContain("Открытых PR нет");
   expect(board(Array.from({ length: 30 }, (_, i) => pr({ number: i, title: "т".repeat(200) })), "12:00").rows[0]![0]!.label.length).toBeLessThan(90);
 });
 
 test("card: what it is, where it stands, what to press", () => {
-  const c = (o: Partial<Pr>, waiting = false) => prCard(pr({ ...NN, number: 7, url: "https://github.com/xsolla/neuronet/pull/7", title: "a <b>", ...o }), waiting, "12:00");
+  const c = (o: Partial<Pr>, waiting = false) => prCard(pr({ ...NN, number: 7, url: "https://github.com/acme/core/pull/7", title: "a <b>", ...o }), waiting, "12:00");
   const labels = (x: ReturnType<typeof c>) => x.rows.flat().map((b) => b.label);
   expect(c({}).text).toContain("a &lt;b&gt;");
   expect(c({}).text).toContain("Можно в очередь.");
@@ -141,8 +141,8 @@ test("card: what it is, where it stands, what to press", () => {
   expect(c({ mergeable: "CONFLICTING" }, true).text).toContain("Конфликт с базой"); // a pressed 🚀 does not hide what is broken
   expect(c({ paperclip: true, state: "findings" }).text).toContain("Paperclip");
   expect(c({ gate: "noise", red: ["xcr/review"] }).text).toContain("Блокирует только XCR");
-  expect(c({ repo: "xsolla/neuronet", baseRefName: "main", isDraft: true }).text).toContain("Можно открывать из драфта");
-  expect(prCard(pr({ repo: "xsolla/mini-apps", isDraft: true }), false, "12:00").text).toContain("вольётся сам");
+  expect(c({ repo: "acme/core", baseRefName: "main", isDraft: true }).text).toContain("Можно открывать из драфта");
+  expect(prCard(pr({ repo: "acme/apps", isDraft: true }), false, "12:00").text).toContain("вольётся сам");
 });
 
 test("tick: one action per head, a new head resets, no chatter at all, the list refreshes", async () => {
@@ -194,13 +194,13 @@ test("moves: 🚀 on every PR that can land, his buttons only, a broken PR offer
   expect(labels({ ...NN, isInMergeQueue: true })).toEqual([]);
   expect(labels({ ...NN, mergeable: "CONFLICTING" })).toEqual(["🛠 Починить"]);
   expect(labels({ ...NN, ci: "FAILURE" })).toEqual([LAND, "🛠 Починить"]);
-  expect(labels({ repo: "xsolla/neuronet", baseRefName: "main" })).toEqual([]);
-  expect(labels({ repo: "xsolla/mini-apps" })).toEqual([]);
+  expect(labels({ repo: "acme/core", baseRefName: "main" })).toEqual([]);
+  expect(labels({ repo: "acme/apps" })).toEqual([]);
   expect(labels({ ...NN, gate: "noise" })).toEqual(["⚡ Байпас"]);
   expect(labels({ ...NN, gate: "noise", isDraft: true })).toEqual(["📂 Из драфта", LAND]);
-  expect(moves(pr({ ...NN, gate: "noise", head: "abcdef1234" }), false, "u")[0]!.data).toBe("u:bypass:xsolla/neuronet#1:abcdef1");
-  expect(labels({ repo: "xsolla/mini-apps", isDraft: true, state: "running" })).toEqual([]); // leaving draft there is the merge
-  expect(labels({ repo: "xsolla/mini-apps", isDraft: true })).toEqual(["📂 Из драфта"]);
+  expect(moves(pr({ ...NN, gate: "noise", head: "abcdef1234" }), false, "u")[0]!.data).toBe("u:bypass:acme/core#1:abcdef1");
+  expect(labels({ repo: "acme/apps", isDraft: true, state: "running" })).toEqual([]); // leaving draft there is the merge
+  expect(labels({ repo: "acme/apps", isDraft: true })).toEqual(["📂 Из драфта"]);
   expect(labels({ paperclip: true, ci: "FAILURE" })).toEqual([LAND]);
 });
 
@@ -210,7 +210,7 @@ test("⚡ only where he allowed it, never past a red security check, and the lis
   expect(bucket(pr({ ...NN, gate: "noise" }))).toBe("ready");
   expect(canBypass(pr({ ...NN, gate: "noise", isDraft: true }))).toBe(false);
   expect(canBypass(pr({ ...NN, gate: "noise", state: "findings" }))).toBe(false);
-  expect(canBypass(pr({ repo: "xsolla/neuronet", baseRefName: "main", gate: "noise" }))).toBe(false);
+  expect(canBypass(pr({ repo: "acme/core", baseRefName: "main", gate: "noise" }))).toBe(false);
   expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint"] }), fix)).toBe(true);
   expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint"] }), { ...fix, ciFix: false })).toBe(false);
   expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint"] }))).toBe(false);
@@ -220,15 +220,15 @@ test("⚡ only where he allowed it, never past a red security check, and the lis
 test("what a PR is really waiting on: approvals and scans stay visible, tags mean something only where they work", () => {
   const c = (name: string, bucket: string) => ({ name, bucket });
   expect(gateOf([c("lint", "fail"), c("Secret scan", "pending")], [c("lint", "")]).red).toEqual(["lint", "Secret scan"]);
-  expect(gateOf([c("lint", "fail"), c("Code WorkType review", "fail")], [c("lint", ""), c("Code WorkType review", "")]).red).toEqual(["lint", "Code WorkType review"]);
-  expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint", "Code WorkType review"] }), { sensitive: false, needsHuman: false, ciFix: true })).toBe(false);
+  expect(gateOf([c("lint", "fail"), c("Code owner review", "fail")], [c("lint", ""), c("Code owner review", "")]).red).toEqual(["lint", "Code owner review"]);
+  expect(canBypass(pr({ ...NN, gate: "fail", red: ["lint", "Code owner review"] }), { sensitive: false, needsHuman: false, ciFix: true })).toBe(false);
   expect(canBypass(pr({ ...NN, gate: "noise", reviewDecision: "CHANGES_REQUESTED" }))).toBe(false);
-  expect(moves(pr({ repo: "xsolla/mini-apps", title: "[no auto-merge] x" }), false, "u").map((b) => b.label)).toEqual([]);
+  expect(moves(pr({ repo: "acme/apps", title: "[no auto-merge] x" }), false, "u").map((b) => b.label)).toEqual([]);
   expect(bucket(pr({ ...NN, reviewDecision: "CHANGES_REQUESTED" }))).toBe("stuck");
   expect(bucket(pr({ ...NN, jobFailed: true }))).toBe("ready");
   expect(prCard(pr({ ...NN, state: "clean", ci: null, gate: undefined }), false, "12:00").text).toContain("Проверок нет");
   const github = { sensitive: true, needsHuman: false, github: true };
-  expect(decide(pr({ repo: "xsolla/neuronet-automations", title: "t" }), github)[0]).toMatchObject({ do: "card", text: expect.stringContaining("Сам не вольётся") });
+  expect(decide(pr({ repo: "acme/automations", title: "t" }), github)[0]).toMatchObject({ do: "card", text: expect.stringContaining("Сам не вольётся") });
 });
 
 test("many rounds are a mark, nothing more", () => {
@@ -239,16 +239,16 @@ test("many rounds are a mark, nothing more", () => {
 
 test("a warned card lands with the head he saw; a plain one keeps 🚀", () => {
   const data = (f: any) => (decide(pr({ ...NN, head: "abcdef1234" }), f)[0] as any).buttons[0].data;
-  expect(data({ sensitive: true, needsHuman: false })).toBe("pr:go:xsolla/neuronet#1:abcdef1");
-  expect(data({ sensitive: false, needsHuman: false })).toBe("pr:land:xsolla/neuronet#1");
+  expect(data({ sensitive: true, needsHuman: false })).toBe("pr:go:acme/core#1:abcdef1");
+  expect(data({ sensitive: false, needsHuman: false })).toBe("pr:land:acme/core#1");
 });
 
 test("a PR a person approved says who approved and what stays open, not «ревью чистое»", () => {
-  const pr: any = { url: "https://github.com/xsolla/ai-task-factory/pull/7", repo: "xsolla/ai-task-factory", number: 7, title: "t", state: "clean", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 9, baseRefName: "main", head: "abc", isDraft: false, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null, gate: "pass", approved: "BHGAustin", open: 2 };
+  const pr: any = { url: "https://github.com/acme/factory/pull/7", repo: "acme/factory", number: 7, title: "t", state: "clean", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 9, baseRefName: "main", head: "abc", isDraft: false, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null, gate: "pass", approved: "reviewer1", open: 2 };
   const [card] = decide(pr, { sensitive: false, needsHuman: false }) as any[];
-  expect(card.text).toContain("одобрил BHGAustin");
+  expect(card.text).toContain("одобрил reviewer1");
   expect(card.text).toContain("Открытых замечаний: 2");
   expect(card.text).not.toContain("ревью чистое");
-  expect(phase(pr)).toContain("одобрил BHGAustin");
+  expect(phase(pr)).toContain("одобрил reviewer1");
   expect((decide({ ...pr, approved: null, open: 0 }, { sensitive: false, needsHuman: false }) as any[])[0].text).toContain("ревью чистое");
 });

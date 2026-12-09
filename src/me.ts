@@ -1,0 +1,18 @@
+// Who the owner is and which company systems he works with. Kept out of the repo, in <config dir>/me.json; me.example.json shows the shape.
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+/** How a PR of this repo gets into its base. queue: a merge queue. hand: by hand on GitHub. self: an auto-merge in the repo lands it. */
+/** paperclip: a title pattern of PRs that Paperclip's own coder opened in this repo. */
+export type RepoRule = { land?: "queue" | "hand" | "self"; queueBases?: string[]; mergeTag?: string; githubByHand?: boolean; paperclip?: string };
+export type Me = {
+  /** workRepo: the folder in ~/Documents/Job where fixed topics start. */
+  workRepo?: string; email?: string; slackId?: string; jiraUrl?: string; serviceDesk?: string;
+  crons?: Record<string, string>; alertCron?: string;
+  neuronet?: { mcp?: string; proxy?: string; web?: string; apps?: string[] };
+  repos?: Record<string, RepoRule>; checks?: { junk?: string; approval?: string };
+};
+
+export const DIR = process.env.JARVIS_DIR ?? join(homedir(), ".config/jarvis");
+export const ME: Me = (() => { try { return JSON.parse(readFileSync(join(DIR, "me.json"), "utf8")); } catch { return {}; } })();

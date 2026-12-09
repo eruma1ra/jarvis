@@ -91,7 +91,7 @@ export const result = (text: string) => ({ type: "result", subtype: "success", r
 
 export function harness(o: { turn?: (text: string, options: any) => any; prs?: any[]; crons?: AppDeps["crons"]; sh?: AppDeps["sh"]; signedIn?: AppDeps["signedIn"]; spare?: AppDeps["spare"]; forget?: AppDeps["forget"]; state?: any; alerts?: AppDeps["alerts"]; tickets?: AppDeps["tickets"]; papercuts?: AppDeps["papercuts"]; said?: AppDeps["said"]; exit?: AppDeps["exit"]; booted?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "jarvis-"));
-  mkdirSync(join(dir, "Job/neuronet"), { recursive: true });
+  mkdirSync(join(dir, "Job/core"), { recursive: true });
   mkdirSync(join(dir, "brief"));
   writeFileSync(join(dir, "brief/coordinator.md"), "c");
   writeFileSync(join(dir, "brief/worker.md"), "w");

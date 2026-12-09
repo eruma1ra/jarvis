@@ -39,7 +39,7 @@ flowchart LR
 | 💬 General | Chat with Jarvis itself. It can change its own code, briefs, buttons and agents. | 📋 PR · 🎫 Jira · 🤖 Agents · 🎛 Panel |
 | 🛠 Work | Coding tasks; each task gets its own topic and worktree. | 🧭 What next · 🥊 Stress-test plan |
 | 📋 PR | Clean-review cards and the pinned PR list. | 📋 All PRs · 🔁 Review all |
-| 🎫 Jira | All tickets; pinned panel with Service Desk / everything else. | 🛟 Service Desk · 🗂 Everything else |
+| 🎫 Jira | Your tickets in the `jiraProjects` of `me.json` (a project outside the list is not seen); pinned panel with Service Desk / everything else. | 🛟 Service Desk · 🗂 Everything else |
 | 📥 Inbox | What people want from you in Slack, GitHub, Jira and Neuronet mail. | — |
 | ❓ Questions | Where agents come for a decision. | — |
 | 🚨 Alerts | Things to look at. | — |
@@ -99,7 +99,7 @@ Two flags in `config.json` decide how Claude is reached:
 
 `~/.config/jarvis/` holds `token`, `local-token`, `claude-token`, `config.json` ([example](config.example.json)), `me.json` ([example](me.example.json)), `state.json`, `away`. None of it is in git, and no session may read it.
 
-`me.json` holds who you are and which company systems you work with: email, Slack id, Jira, Neuronet addresses, cron jobs, and per-repo merge rules. Your own agent briefs go to `~/.config/jarvis/brief/`: a file there wins over the one in `brief/`.
+`me.json` holds who you are and which company systems you work with: Slack id, Jira and your Jira projects, Neuronet addresses, cron jobs, and per-repo merge rules. Your own agent briefs go to `~/.config/jarvis/brief/`: a file there wins over the one in `brief/`.
 
 Post to a topic from any script:
 

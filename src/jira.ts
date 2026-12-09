@@ -18,7 +18,7 @@ export function parseTickets(raw: unknown): Ticket[] {
 
 export const SECTIONS = {
   sd: { icon: "🛟", title: "Service Desk", go: `Сделай обход тикетов Service Desk (проект ${ME.serviceDesk}) по своей инструкции.` },
-  rest: { icon: "🗂", title: "Всё остальное", go: `Сделай обход всех моих тикетов, кроме Service Desk (проект ${ME.serviceDesk}), по своей инструкции.` },
+  rest: { icon: "🗂", title: "Всё остальное", go: `Сделай обход всех моих тикетов, кроме Service Desk (проект ${ME.serviceDesk}), по своей инструкции. Мои проекты: ${(ME.jiraProjects ?? []).join(", ")}.` },
 };
 export type Section = keyof typeof SECTIONS;
 const ORDER: Section[] = ["sd", "rest"];

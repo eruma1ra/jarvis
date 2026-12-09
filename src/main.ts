@@ -116,7 +116,7 @@ const lines = (f: string) => { try { return readFileSync(f, "utf8").split("\n").
 function papercuts() {
   const skills = join(HOME, ".claude/skills"), proposals = join(HOME, ".claude/state/reflect/proposals");
   const big = (existsSync(skills) ? readdirSync(skills) : []).filter((s) => lines(join(skills, s, "SKILL.md")) > 300);
-  const index = lines(join(HOME, ".claude/projects", join(HOME, "Documents/Job/neuronet").replace(/[/.]/g, "-"), "memory/MEMORY.md"));
+  const index = lines(join(HOME, ".claude/projects", join(HOME, "Documents/Job", ME.workRepo ?? "").replace(/[/.]/g, "-"), "memory/MEMORY.md"));
   const patches = existsSync(proposals) ? readdirSync(proposals).length : 0;
   return [
     ...(lines(PAPERCUTS) ? [`papercuts: ${lines(PAPERCUTS)} строк`] : []),

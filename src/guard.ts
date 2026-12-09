@@ -38,9 +38,9 @@ const WRAPPER = /^(?:(?:command|exec|env|nice|time)\s+)+/;
 const LOCAL_API = /\b(?:127\.0\.0\.1|localhost):(?:3210|3211|3212)\b/;
 const HTTP_WRITE = /-X\s*(?:POST|PUT|PATCH|DELETE)|--request|\s-d\s|--data|--json|\bmethod\b/i;
 // The fuses themselves. The two scripts a session runs on purpose are not a write target.
-const OWN = /\.local\/share\/jarvis\/(?!(?:codex-work|jira-done)\.sh\s)|Library\/LaunchAgents/;
+const OWN = /\.local\/share\/jarvis\/(?!(?:codex-work|jira-done)\.sh\s)|Library\/LaunchAgents|\.config\/jarvis\/brief\//;
 const OWN_DIR = /\.local\/share\/jarvis\b|Library\/LaunchAgents/; // `cd` into it: what follows lands there
-const CONFIG = /\.config\/jarvis\b|jarvis\/(?:local-)?token\b/; // not even read: the bot token sits here
+const CONFIG = /\.config\/jarvis\b(?!\/brief\/[\w-][\w.-]*\.md(?![\w/.-]))|jarvis\/(?:local-)?token\b/; // not even read: the bot token sits here. Only the owner's briefs are like the service's own files
 const OWN_DENY: Verdict = { action: "deny", reason: "Свою службу и её настройки сессия не меняет." };
 const SETTINGS = /\.claude\/(?:settings|hooks\/)/; // a card only for Входящие: the others change them on his word
 const WRITES_FILE = /(?<![\d&])>|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btouch\b/;

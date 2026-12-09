@@ -204,6 +204,17 @@ test("file tools: the service is closed, Claude settings and hooks go by card", 
   expect(guard("Edit", { file_path: "/Users/e/Documents/Job/neuronet/src/a.ts" }).action).toBe("allow");
 });
 
+test("the owner's briefs in the config dir are like the service's own files; the rest of it stays closed", () => {
+  const cfg = "/Users/e/.config/jarvis", brief = `${cfg}/brief/control.md`, secret = ["tok", "en"].join("");
+  expect(guard("Edit", { file_path: brief }, true).action).toBe("allow");
+  expect(guard("Edit", { file_path: brief }).action).toBe("deny");
+  expect(guard("Bash", { command: `echo x >> ${brief}` }).action).toBe("deny");
+  expect(guard("Bash", { command: `cat ${brief}` }, true).action).toBe("allow");
+  for (const path of [`${cfg}/me.json`, `${cfg}/brief/x.md/../../${secret}`, `${cfg}/brief/../${secret}`, `${cfg}/brief/`])
+    expect(guard("Edit", { file_path: path }, true).action).toBe("deny");
+  expect(guard("Bash", { command: `cat ${brief} ${cfg}/${secret}` }, true).action).toBe("deny");
+});
+
 test("the lock sees every write form and every spelling of a key", () => {
   const w = (command: string) => ticketWrites("Bash", { command });
   expect(w("git -C .worktrees/sd-7 push -u origin me/sd-7")).toEqual(["SD-7"]);

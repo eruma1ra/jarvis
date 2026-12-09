@@ -27,9 +27,10 @@ const rule = (pr: Pr) => ME.repos?.[pr.repo] ?? {};
 const selfMerging = (pr: Pr) => rule(pr).land === "self";
 export const SENSITIVE = /^(\.deploy\/|\.github\/)|whitelist|secret/i;
 const CI_PATH = /^(\.github\/|scripts\/ci\/)/;
-const never = /(?!)/;
-const JUNK = ME.checks?.junk ? new RegExp(ME.checks.junk, "i") : never;      // a check whose red means nothing, like a review bot out of budget
 const SECURITY = /secret scan|wiz .*scanner|security/i;  // counts even when GitHub does not require it
+const never = /(?!)/;
+const JUNK_NAME = ME.checks?.junk ? new RegExp(ME.checks.junk, "i") : never; // a check whose red means nothing, like a review bot out of budget
+const JUNK = { test: (name: string) => !SECURITY.test(name) && JUNK_NAME.test(name) }; // a security check is never junk, whatever the pattern
 const APPROVAL = ME.checks?.approval ? new RegExp(ME.checks.approval) : never; // not a test: waits for an independent CODEOWNER approval
 
 /** Only required and security checks count. Aikido and the like are advisory; red there means nothing. */

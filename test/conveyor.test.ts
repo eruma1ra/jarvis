@@ -252,3 +252,9 @@ test("a PR a person approved says who approved and what stays open, not «рев
   expect(phase(pr)).toContain("одобрил reviewer1");
   expect((decide({ ...pr, approved: null, open: 0 }, { sensitive: false, needsHuman: false }) as any[])[0].text).toContain("ревью чистое");
 });
+
+test("a security check is never junk, whatever the junk pattern says", () => {
+  const red = { name: "xcr/security scan", bucket: "fail" };
+  expect(gateOf([red], [red]).gate).toBe("fail");
+  expect(gateOf([{ name: "xcr/review", bucket: "fail" }], [{ name: "xcr/review", bucket: "" }]).gate).toBe("noise");
+});

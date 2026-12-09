@@ -79,7 +79,8 @@ const COMPACT = 200_000;
 const FRESH = 450_000; // the fuse behind it: a topic that still grew past this starts over from its last report
 
 /** The owner's own copy in <config dir>/brief wins over the repo's: personal rules stay out of the repo. */
-export const briefText = (dir: string, f: string) => { const own = join(DIR, "brief", f); return readFileSync(existsSync(own) ? own : join(dir, f), "utf8"); };
+export const briefPath = (dir: string, f: string) => { const own = join(DIR, "brief", f); return existsSync(own) ? own : join(dir, f); };
+export const briefText = (dir: string, f: string) => readFileSync(briefPath(dir, f), "utf8");
 
 export function sessions(d: SessionDeps) {
   const live = new Map<string, Live>();

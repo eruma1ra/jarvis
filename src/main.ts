@@ -17,7 +17,7 @@ import { TICKET_FIELDS, parseTickets } from "./jira";
 import { cloudId, cloudResult } from "./cloud";
 import { digest, judgePrompt, newGraph, parseFixes, parseVerdict, prompt as reflectPrompt, read as readTranscript, worthALook, type Fix } from "./reflect";
 import { DIR, ME } from "./me";
-import { LOGGED_OUT, briefText, type Rec } from "./sessions";
+import { LOGGED_OUT, briefPath, briefText, type Rec } from "./sessions";
 import type { CronResult } from "./switch";
 import { telegram } from "./tg";
 
@@ -265,7 +265,7 @@ const reflect = (cfg: Config) => async (recs: Rec[], since: number): Promise<Fix
   if (!worthALook(g)) return [];
   const tripped = recs.filter((r) => g.samples.some((s) => s.startsWith(`${r.title} ·`)) || g.corrections.some((s) => s.startsWith(`${r.title}:`)));
   const files = [...new Set(tripped.map((r) => r.brief ?? (r.kind === "coordinator" ? "coordinator.md" : "worker.md")))].slice(0, 3);
-  const briefs = files.map((f) => `--- brief/${f}\n${briefText(join(ROOT, "brief"), f)}`).join("\n");
+  const briefs = files.map((f) => `--- ${briefPath(join(ROOT, "brief"), f).replace(`${ROOT}/`, "").replace(HOME, "~")}\n${briefText(join(ROOT, "brief"), f)}`).join("\n"); // the path the fix must go to
   return parseFixes(await think(cfg, reflectPrompt(digest(g), briefs)));
 };
 

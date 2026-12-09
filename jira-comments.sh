@@ -10,7 +10,9 @@ const page = task.page("p1");
 const out = [];
 try {
   await page.goto(`${jira}/rest/api/3/myself`, { waitUntil: "domcontentloaded" });
-  const ME = JSON.parse((await page.fetch("/rest/api/3/myself")).body).accountId;
+  const me = await page.fetch("/rest/api/3/myself");
+  const ME = me.ok ? JSON.parse(me.body).accountId : undefined;
+  if (!ME) throw new Error(`who am I: ${me.status}`);
   for (const key of keys) {
     const r = await page.fetch(`/rest/api/3/issue/${key}/comment?orderBy=-created&maxResults=1`);
     if (!r.ok) continue;

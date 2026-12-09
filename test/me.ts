@@ -1,5 +1,8 @@
-// Tests run on the sample, never on the owner's own me.json.
-import { ME } from "../src/me";
-import sample from "../me.example.json";
-for (const k of Object.keys(ME)) delete (ME as Record<string, unknown>)[k];
-Object.assign(ME, sample);
+// Tests run on the sample in an empty config dir, never on the owner's own me.json and briefs.
+import { copyFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.JARVIS_DIR = mkdtempSync(join(tmpdir(), "jarvis-me-"));
+copyFileSync(join(import.meta.dir, "../me.example.json"), join(process.env.JARVIS_DIR, "me.json"));
+await import("../src/me");

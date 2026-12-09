@@ -17,7 +17,9 @@ const page = task.page("p1");
 const json = {{ "Content-Type": "application/json" }};
 try {{
   await page.goto({json.dumps(os.environ['JIRA'] + "/rest/api/3/myself")}, {{ waitUntil: "domcontentloaded" }});
-  const ME = JSON.parse((await page.fetch("/rest/api/3/myself")).body).accountId;
+  const me = await page.fetch("/rest/api/3/myself");
+  const ME = me.ok ? JSON.parse(me.body).accountId : undefined;
+  if (!ME) throw new Error(`who am I: ${{me.status}}`); // an unassigned ticket must never pass as his
   const issue = await page.fetch(`/rest/api/3/issue/${{KEY}}?fields=assignee,status`);
   if (!issue.ok) throw new Error(`read ${{KEY}}: ${{issue.status}}`);
   const f = JSON.parse(issue.body).fields;

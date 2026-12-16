@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeAccounts, codexChats, codexTail, KICK_MARK, kickCmd } from "../src/codex-chats";
+import { claudeAccounts, codexChats, codexTail, KICK_MARK, kickCmd, policyArgs } from "../src/codex-chats";
 
 const msg = (role: string, t: string) => JSON.stringify({ type: "response_item", payload: { type: "message", role, content: [{ type: "input_text", text: t }] } });
 
 test("codexTail: skips injected context, keeps his last words and the last answer", () => {
   const raw = [JSON.stringify({ type: "session_meta", payload: { id: "x1", cwd: "/a/proj" } }), msg("user", "# AGENTS.md instructions"), msg("user", "<environment_context>"), msg("user", "сделай"), msg("assistant", "готово")].join("\n");
-  expect(codexTail(raw)).toEqual({ id: "x1", cwd: "/a/proj", user: "сделай", answer: "готово", busy: false });
+  expect(codexTail(raw)).toEqual({ id: "x1", cwd: "/a/proj", user: "сделай", answer: "готово", busy: false, policy: {}, subagent: false });
 });
 
 test("codexTail: his message that starts with < is his; only known blocks are dropped", () => {
@@ -52,4 +52,29 @@ test("claudeAccounts: cliSessionId → account dir", () => {
   writeFileSync(join(app, "acc1/org1/local_1.json"), JSON.stringify({ cliSessionId: "s1" }));
   writeFileSync(join(app, ".DS_Store"), ""); // a plain file is not an account
   expect(claudeAccounts(app).get("s1")).toBe("acc1");
+});
+
+const tc = (cwd: string, sandbox: any, approval: string) => JSON.stringify({ type: "turn_context", payload: { cwd, sandbox_policy: sandbox, approval_policy: approval } });
+
+test("codexTail: cwd and limits come from the last turn_context", () => {
+  const raw = [JSON.stringify({ type: "session_meta", payload: { id: "x", cwd: "/start" } }), tc("/a", { type: "danger-full-access" }, "never"), tc("/b", { type: "read-only" }, "on-request")].join("\n");
+  const t = codexTail(raw);
+  expect([t.cwd, t.policy]).toEqual(["/b", { sandbox: { type: "read-only" }, approval: "on-request" }]);
+});
+
+test("policyArgs: same limits as the chat, read-only when unknown", () => {
+  expect(policyArgs({ sandbox: { type: "workspace-write", writable_roots: ["/r"], network_access: false }, approval: "never" })).toEqual(
+    ["-c", 'sandbox_mode="workspace-write"', "-c", 'sandbox_workspace_write.writable_roots=["/r"]', "-c", "sandbox_workspace_write.network_access=false", "-c", 'approval_policy="never"']);
+  expect(policyArgs({})).toEqual(["-c", 'sandbox_mode="read-only"']);
+  expect(policyArgs({ sandbox: { type: "external-sandbox" } })).toEqual(["-c", 'sandbox_mode="read-only"']);
+  expect(kickCmd("x", "hi", { sandbox: { type: "read-only" } })).toContain('sandbox_mode="read-only"');
+});
+
+test("codexChats: subagent rollouts are not his chats", () => {
+  const root = mkdtempSync(join(tmpdir(), "cx-"));
+  const day = join(root, "2026/12/16");
+  mkdirSync(day, { recursive: true });
+  writeFileSync(join(day, "rollout-a.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "a", cwd: "/p", thread_source: "user" } }));
+  writeFileSync(join(day, "rollout-s.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "s", cwd: "/p", source: { subagent: { thread_spawn: { parent_thread_id: "a" } } }, thread_source: "subagent" } }));
+  expect(codexChats(root).map((c) => c.id)).toEqual(["a"]);
 });

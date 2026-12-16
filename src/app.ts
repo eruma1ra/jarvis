@@ -248,7 +248,7 @@ export function createApp(d: AppDeps) {
     if (c.busy) return "Этот чат сейчас занят. Не мешай ему.";
     const no = once(`codex:${id}`, message);
     if (no) return no.deny;
-    const p = detached(kickCmd(id, `${message}\n\n${KICK_RULE}`), c.cwd);
+    const p = detached(kickCmd(id, `${message}\n\n${KICK_RULE}`, c.policy), c.cwd);
     void p.exited.then((code) => d.log("kick-codex", id, `exit ${code}`));
     return "Отправлено.";
   }

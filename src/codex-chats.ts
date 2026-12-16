@@ -23,7 +23,7 @@ export function headTail(f: string, size = statSync(f).size) {
 
 /** The text of a message line; context the CLI injects (`# AGENTS.md instructions…`, `<environment_context>` and the like) is not his word.
  *  Only these known blocks: his own text may start with `<` too (`<task>…`, pasted HTML, an attached image). */
-const INJECTED = /^(<(environment_context|user_instructions|permissions|skills_instructions|turn_aborted|user_shell_command)\b|# AGENTS\.md instructions)/;
+const INJECTED = /^(<(environment_context|user_instructions|permissions|skills_instructions|turn_aborted|user_shell_command|subagent_notification)\b|# AGENTS\.md instructions)/;
 const text = (p: any) => (p.content ?? []).map((c: any) => c.text ?? "").join("").trim();
 
 export function codexTail(raw: string) {
@@ -48,10 +48,12 @@ export function codexChats(root = ROOT, now = Date.now()): CodexChat[] {
   const out: CodexChat[] = [];
   if (!existsSync(root)) return out;
   for (const f of new Bun.Glob("*/*/*/rollout-*.jsonl").scanSync({ cwd: root, absolute: true })) {
-    const at = statSync(f).mtimeMs;
-    if (now - at > DAYS) continue;
-    const t = codexTail(headTail(f));
-    if (t.id && !t.subagent) out.push({ ...t, title: basename(t.cwd) || t.user.slice(0, 40), at });
+    try {
+      const at = statSync(f).mtimeMs;
+      if (now - at > DAYS) continue;
+      const t = codexTail(headTail(f));
+      if (t.id && !t.subagent) out.push({ ...t, title: basename(t.cwd) || t.user.slice(0, 40), at });
+    } catch {} // a log archived or deleted while listing: skip it, keep the others
   }
   return out.sort((a, b) => b.at - a.at);
 }

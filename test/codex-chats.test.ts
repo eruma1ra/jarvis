@@ -72,3 +72,7 @@ test("headTail: a first line longer than one read chunk comes whole", () => {
   writeFileSync(f, [meta, ...Array.from({ length: 20000 }, (_, i) => JSON.stringify({ n: i, pad: "x".repeat(40) }))].join("\n"));
   expect(headTail(f).split("\n")[0]).toBe(meta);
 });
+
+test("codexTail: a subagent notification is not his word", () => {
+  expect(codexTail([msg("user", "почини тесты"), msg("user", "<subagent_notification>готово</subagent_notification>")].join("\n")).user).toBe("почини тесты");
+});

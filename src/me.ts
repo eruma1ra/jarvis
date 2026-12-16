@@ -9,7 +9,8 @@ export type RepoRule = { land?: "queue" | "hand" | "self"; queueBases?: string[]
 export type Me = {
   /** workRepo: the folder in ~/Documents/Job where fixed topics start. */
   /** jiraProjects: where his tickets live. Neuronet refuses a search across all projects to a sandboxed user, so the list is required. */
-  workRepo?: string; slackId?: string; jiraUrl?: string; serviceDesk?: string; jiraProjects?: string[];
+  /** enterpriseAccounts: account dirs under Claude's claude-code-sessions that count as Claude Enterprise; every other local chat is plain Claude. */
+  enterpriseAccounts?: string[]; workRepo?: string; slackId?: string; jiraUrl?: string; serviceDesk?: string; jiraProjects?: string[];
   /** crons: the jobs /off and /on switch, id → name. cronFilter: a name part that narrows the list call to them. */
   crons?: Record<string, string>; cronFilter?: string; alertCron?: string;
   neuronet?: { mcp?: string; proxy?: string; web?: string; apps?: string[] };

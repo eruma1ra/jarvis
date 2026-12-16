@@ -1,4 +1,5 @@
 {
   "neuronet": false,
-  "tokenOnly": true
+  "tokenOnly": true,
+  "neuronetOnly": false
 }

@@ -1,5 +1,6 @@
 {
  "workRepo": "core",
+ "enterpriseAccounts": ["00000000-0000-0000-0000-000000000000"],
  "slackId": "U00000000",
  "jiraUrl": "https://example.atlassian.net",
  "serviceDesk": "SD",

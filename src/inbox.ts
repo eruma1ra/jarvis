@@ -1,4 +1,4 @@
-// Входящие: what people want from him, from Slack, GitHub, Jira and Neuronet mail. Pure: raw answers in, items and screens out.
+// Входящие: what people want from him, from Slack mentions (no DMs: the Neuronet search leaves them out), GitHub, Jira and Neuronet mail. Pure: raw answers in, items and screens out.
 // Telegram is someone else's server, so an item carries who, where and a link, never the text of a message.
 import { ME } from "./me";
 import { esc, short, type Btn } from "./conveyor";
@@ -12,7 +12,11 @@ const text = (raw: unknown) => (Array.isArray(raw) ? raw : (raw as any)?.content
 type Row = { who: string; uid: string; bot: boolean; ts: string; where: string; chan: string; root: string; url: string };
 /** A detailed Slack search result: blocks of "Channel:", "From:", "Message_ts:", "Permalink:". A reply carries its thread in the link. */
 function rows(raw: unknown): Row[] {
-  const body = (() => { const t = text(raw); try { return String(JSON.parse(t).results); } catch { return t; } })();
+  const t = text(raw);
+  let json: any;
+  try { json = JSON.parse(t); } catch {}
+  if (Array.isArray(json?.messages)) return json.messages.flatMap(neuronetRow);
+  const body = json?.results !== undefined ? String(json.results) : t;
   return body.split(/^### Result \d+ of \d+$/m).slice(1).flatMap((b: string): Row[] => {
     const from = /^From: (.+?)(?: <[^>]*>)? \(ID: (\w+)\)(.*)$/m.exec(b), ts = /^Message_ts: (\S+)/m.exec(b), url = /^Permalink: \[link\]\(([^)]+)\)/m.exec(b);
     const ch = /^Channel: (.+?) \(ID: (\w+)\)/m.exec(b);
@@ -21,6 +25,11 @@ function rows(raw: unknown): Row[] {
     return [{ who: from[1]!, uid: from[2]!, bot: /\[BOT\]/.test(from[3]!), ts: ts[1]!, where: ch?.[1] ?? "?", chan: ch?.[2] ?? "", root: /[?&]thread_ts=([\d.]+)/.exec(link)?.[1] ?? ts[1]!, url: link }];
   });
 }
+/** A `neuronet_slack search_mentions` match: `{ ts, channel: { id, name }, user, username, permalink, thread_ts }`. No user = a bot post. */
+const neuronetRow = (m: any): Row[] => !m?.ts || !m.permalink ? [] : [{
+  who: String(m.username || m.user || "?"), uid: String(m.user ?? ""), bot: !m.user || !!m.bot_id, ts: String(m.ts),
+  where: String(m.channel?.name ?? "?"), chan: String(m.channel?.id ?? ""), root: String(m.thread_ts ?? /[?&]thread_ts=([\d.]+)/.exec(m.permalink)?.[1] ?? m.ts), url: String(m.permalink),
+}];
 /** What people wrote to him, from every search at once. Bots and his own messages are not for him. A message he already
  *  answered is `done`: in a DM any later message of his answers it, in a channel one in the same thread. */
 export function slackItems(raws: unknown[], me: string): Item[] {

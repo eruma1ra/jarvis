@@ -12,7 +12,7 @@ type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boole
 
 export type SessionDeps = {
   tg: Tg; cards: Cards; chat: () => number; query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | AsyncIterable<SDKMessage>;
-  recs: () => Record<string, Rec>; save: () => void; env: () => Record<string, string>;
+  recs: () => Record<string, Rec>; save: () => void; env: (task?: boolean) => Record<string, string>;
   claudePath?: string; model: string; briefDir: string; idleMs: number; tools: (rec: Rec) => Options["mcpServers"]; log: (...a: unknown[]) => void;
   lockedBy?: (rec: Rec, keys: string[]) => Promise<string | undefined>; // a live session already on one of these tickets
   off?: () => boolean; // the one door every start goes through
@@ -88,8 +88,9 @@ export function sessions(d: SessionDeps) {
   const brief = (rec: Rec) => [rec.brief ?? (rec.kind === "coordinator" ? "coordinator.md" : "worker.md"), "control.md"].map((f) => briefText(d.briefDir, f)).join("\n") + (ME.jiraProjects?.length ? `\nПроекты Jira владельца: ${ME.jiraProjects.join(", ")}.` : "");
 
   function options(rec: Rec, l: Live): Options {
+    const e = d.env(rec.kind === "task"); // work tasks keep his own login even in neuronetOnly mode
     return {
-      cwd: rec.cwd, env: { ...d.env(), JARVIS_SESSION: "1", PATH: `${join(d.briefDir, "../bin")}:${d.env().PATH ?? process.env.PATH}` }, model: rec.model ?? d.model, abortController: l.ac,
+      cwd: rec.cwd, env: { ...e, JARVIS_SESSION: "1", PATH: `${join(d.briefDir, "../bin")}:${e.PATH ?? process.env.PATH}` }, model: rec.model ?? d.model, abortController: l.ac,
       disallowedTools: rec.brief === WAKES ? NO_TOOLS.filter((x) => x !== "SendMessage" && x !== "ListAgents") : NO_TOOLS,
       ...(d.claudePath ? { pathToClaudeCodeExecutable: d.claudePath } : {}),
       settingSources: ["user", "project", "local"],

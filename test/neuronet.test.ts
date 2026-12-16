@@ -117,3 +117,12 @@ test("one login's refusal does not move another login off the subscription", asy
   expect(await (await call({ authorization: "Bearer sk-ant-oat-blocked" })).text()).toBe("event: x\n\n");
   expect(await (await call({ authorization: "Bearer sk-ant-oat-sub" })).text()).toBe("event: sub\n\n");
 });
+
+test("neuronetOnly: Jarvis's own runs go to Neuronet, work tasks keep his login", async () => {
+  const { neuronetOnly } = await import("../src/neuronet");
+  const cfg = { neuronet: true, neuronetOnly: true };
+  expect(neuronetOnly(cfg)).toBe(true);
+  expect(neuronetOnly(cfg, true)).toBe(false);
+  expect(neuronetOnly({ neuronet: true })).toBe(false);
+  expect(neuronetOnly({ neuronetOnly: true })).toBe(false);
+});

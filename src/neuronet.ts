@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { ME } from "./me";
 
 export const NEURONET_PORT = 3213;
+/** neuronetOnly: Jarvis's own runs never use the subscription; a work task (his real work) is the exception. */
+export const neuronetOnly = (cfg: { neuronet?: boolean; neuronetOnly?: boolean }, task = false) => !!(cfg.neuronet && cfg.neuronetOnly) && !task;
 const UPSTREAM = ME.neuronet?.proxy ?? "";
 const ANTHROPIC = "https://api.anthropic.com";
 const COOL_MS = 10 * 60_000;

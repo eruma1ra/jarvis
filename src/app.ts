@@ -6,6 +6,8 @@ import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, MODELS, TOPICS, modelName, type Agent } from "./agents";
 import type { DesktopChat } from "./desktop-chats";
+import { claudeAccounts } from "./claude-accounts";
+import { neuronetOnly } from "./neuronet";
 import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
 import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
@@ -18,7 +20,7 @@ import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "
 import type { Tg } from "./tg";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
-export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; keyboards?: Record<string, string> };
+export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string> };
 type Pin = { id: number; key: string; pinned?: boolean };
 export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
@@ -30,7 +32,7 @@ export const activeAlerts = (summary: string) =>
 
 export type AppDeps = {
   cfg: Required<Pick<Config, "ownerId" | "groupId" | "topics">> & Config; state: State; save: () => void; tg: Tg;
-  query: SessionDeps["query"]; env: () => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
+  query: SessionDeps["query"]; env: (task?: boolean) => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
   paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; signedIn: (useSpare: boolean) => Promise<boolean>; spare: (on: boolean) => boolean; hub: Hub;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
   alerts?: () => Promise<string>; papercuts?: () => string[]; forget?: (sessionId: string) => void; files?: string;
@@ -55,7 +57,7 @@ const QUIET = 3 * 3_600_000, ABANDONED = 24 * 3_600_000; // his word 11-09: a fi
 const SLEPT = 10 * 60_000; // the tick runs every 2 minutes: a gap this long means the Mac slept
 const NAP_OVER = 30 * 60_000;
 const SPARE_LOOK = 30 * 60_000; // on the spare token: how often to try the main login again
-const SPARE = "🔑 Основной вход Claude на Mac пропал. Jarvis работает на запасном токене, агенты не стоят. Не читается только Slack во Входящих. Вернуть: в терминале Mac claude auth login"; // awake this long without a gap: the sleep is over
+const SPARE = "🔑 Основной вход Claude на Mac пропал. Jarvis работает на запасном токене, агенты и Входящие работают. Вернуть: в терминале Mac claude auth login"; // awake this long without a gap: the sleep is over
 const LOOP = /^\/loop(?:@\w+)?\s+(?:stop|стоп|(\d+)\s*(m|min|м|мин|h|ч)\w*\s+([\s\S]+))$/i;
 const AWAY_ON = /^(?:away|включи away|режим away|уезжаю|я уехал|я уезжаю|за рулём|пиши в телегу)\.?$/i, AWAY_OFF = /^(?:выключи away|я вернулся|я дома|я за компом)\.?$/i;
 const TG_NOTE = "Ответ пойдёт в Telegram: коротко, без кода, секретов и персональных данных, только статусы и ссылки.";
@@ -90,7 +92,7 @@ export function createApp(d: AppDeps) {
     d.log(...a);
     if (state.loggedOut || !LOGGED_OUT.test(a.map(String).join(" "))) return;
     if (state.backup && Date.now() - state.backup.at < SPARE_LOOK / 6) return; // a run started on the main login just before the move
-    if (!state.backup && d.spare(true)) { // the main login is lost: the spare token carries the work, only Slack waits for him
+    if (!state.backup && d.spare(true)) { // the main login is lost: the spare token carries the work, Входящие too (Slack goes through Neuronet)
       state.backup = { id: 0, at: Date.now() };
       save();
       void tg.send(t.alerts, SPARE).then((m) => { if (state.backup) state.backup.id = m.message_id; save(); }, (e) => d.log("auth", String(e)));
@@ -108,7 +110,7 @@ export function createApp(d: AppDeps) {
     if (await d.signedIn(false)) { // the main login works: connectors and all
       if (b) {
         state.backup = undefined; d.spare(false);
-        if (b.id) await tg.edit(b.id, `✅ Основной вход Claude вернулся в ${clock()}. Slack во Входящих снова читается.`, []).catch((e) => d.log("auth", String(e)));
+        if (b.id) await tg.edit(b.id, `✅ Основной вход Claude вернулся в ${clock()}.`, []).catch((e) => d.log("auth", String(e)));
       }
     } else if (!was || !(state.backup && d.spare(true) && (await d.signedIn(true)))) { save(); return !was; }
     if (was) {
@@ -195,6 +197,11 @@ export function createApp(d: AppDeps) {
   async function outside() {
     const own = new Set(Object.values(state.sessions).map((r) => r.sessionId).filter(Boolean));
     return (await peers())?.filter((p) => !own.has(p.sessionId));
+  }
+  /** Local Claude chats of one kind: Enterprise = the accounts in me.json, Claude = every other account and chats with no record. */
+  async function outsideOf(enterprise: boolean) {
+    const acc = claudeAccounts(), ent = new Set(ME.enterpriseAccounts ?? []);
+    return (await outside())?.filter((p) => ent.has(acc.get(p.sessionId ?? "") ?? "") === enterprise);
   }
   const KICK_EVERY = 3 * 3600_000;
   const KICK_RULE = "Это сообщение от агента «Доводчик» владельца. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь. Перед работой с PR перечитай в памяти заметку `review-rules`: там текущие правила ревью и вливания, чат мог начаться до их обновления.";
@@ -317,23 +324,24 @@ export function createApp(d: AppDeps) {
       });
     const land = tool("land", "Владелец сам сказал влить этот PR: «влей», «в очередь», «когда чисто — вливай». Служба вольёт его, когда ревью чистое и проверки зелёные. Без его слова не зови.", { pr: z.string().describe("Ссылка на PR") },
       async (a) => ok(await wish(rec, a.pr)));
-    const chats = tool("chats", "Живые чаты владельца: Claude Enterprise (чаты Claude Desktop на этом Mac) и Neuronet Desktop (открытые вкладки). Стоит чат или занят, последние слова владельца и конец последнего ответа чата. Сессий Jarvis здесь нет.",
-      { where: z.enum(["enterprise", "desktop", "all"]).describe("enterprise — Claude Enterprise, desktop — Neuronet Desktop, all — оба") },
+    const chats = tool("chats", "Живые чаты владельца: Claude Enterprise и Claude (чаты Claude Desktop на этом Mac, по аккаунтам), Neuronet Desktop (открытые вкладки). Стоит чат или занят, последние слова владельца и конец последнего ответа чата. Сессий Jarvis здесь нет.",
+      { where: z.enum(["enterprise", "claude", "desktop", "all"]).describe("enterprise — Claude Enterprise, claude — Claude личный, desktop — Neuronet Desktop, all — все") },
       async ({ where }) => {
         // The same list the PR topic shows: where each PR stands in the pipeline, so the finisher names the step that is left.
         const prs = await openPrs(d.paperclip, d.hub, { cached: true }).then((j) => j.prs.map((pr) => `- ${pr.repo.split("/")[1]}#${pr.number} — ${phase(pr)}${pr.isDraft ? ", драфт" : ""}${pr.isInMergeQueue ? ", в очереди" : ""} — ${short(pr.title, 70)} ${pr.url}`).join("\n") || "нет", () => "не прочитались");
         const ago = (at?: number) => (at ? `${Math.round((Date.now() - at) / 60_000)} мин назад` : "?");
         const parts: string[] = [];
-        if (where !== "desktop") {
-          const list = await outside();
-          parts.push(`## Claude Enterprise — пиши через SendMessage, имя из ListAgents\n\n${!list ? "Список чатов не прочитался." : list.map((p) => {
+        for (const [w, name] of [["enterprise", "Claude Enterprise"], ["claude", "Claude"]] as const) {
+          if (where !== "all" && where !== w) continue;
+          const list = await outsideOf(w === "enterprise");
+          parts.push(`## ${name} — пиши через SendMessage, имя из ListAgents\n\n${!list ? "Список чатов не прочитался." : list.map((p) => {
             const c = p.sessionId ? d.chat?.(p.sessionId) : undefined, kicked = state.kicks?.[p.name!];
             return [`### ${p.name}`,
               `${p.status === "idle" ? "стоит" : "занят"} · модель ${c?.model || "?"} · последняя запись ${ago(c?.at)}${c?.waits ? " · ЖДЁТ ЕГО ОТВЕТА на вопрос с кнопками" : ""}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
               `Он: ${short(c?.user ?? "", 400)}`, `Чат: ${(c?.answer ?? "").slice(-1800)}`].join("\n");
           }).join("\n\n") || "Живых чатов нет."}`);
         }
-        if (where !== "enterprise") {
+        if (where === "desktop" || where === "all") {
           const list = await d.desktop?.list();
           parts.push(`## Neuronet Desktop — пиши через kick_desktop с id\n\n${!list ? "Список чатов не прочитался: Neuronet Desktop не отвечает." : list.map((c) => {
             const kicked = state.kicks?.[`desktop:${c.id}`];
@@ -720,7 +728,9 @@ export function createApp(d: AppDeps) {
     const quoted = String(answered?.text ?? answered?.caption ?? "").slice(0, 1500);
     if (quoted) text = `[Он отвечает на это сообщение: «${quoted}»]\n\n${text}`; // a new session has no idea what he answers to
     hops.clear(); // his word ends a circle of agents
-    if (thread !== t.cloud && !(await loginBack())) return void (await tg.send(thread, LOGIN)); // one plain line, no session that can only crash
+    // neuronetOnly: only a work task's topic needs his login; the chat, the coordinator and the agents run on Neuronet.
+    const needsLogin = !neuronetOnly(cfg) || Object.values(state.sessions).some((r) => r.thread === thread && r.kind === "task");
+    if (thread !== t.cloud && needsLogin && !(await loginBack())) return void (await tg.send(thread, LOGIN)); // one plain line, no session that can only crash
     if (thread === t.work) return sessions.send(coordinator(), WORK_WORDS[text.toLowerCase()] ?? text);
     if (thread === undefined) return sessions.send(chatDesk(), text);
     const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);
@@ -1179,7 +1189,7 @@ export function createApp(d: AppDeps) {
     const h = Number(hour!.slice(0, 2)), slot = `${date} ${h >= SWEEP[1]! ? 2 : 1}`;
     if (h < SWEEP[0]! || state.nudge === slot) return;
     const list = (await outside()) ?? [], idle = list.filter((p) => p.status === "idle").length;
-    if (idle && !agentDesk(a).busy) await tg.send(t[a.id], `🏁 Чатов Claude Enterprise открыто: ${list.length}, без дела стоят: ${idle}.\nПройти и добить недоделанное? Кнопка добьёт и Neuronet Desktop.`, [[{ label: "▶️ Добить", data: `a:go:${a.id}`, style: "success" }]]);
+    if (idle && !agentDesk(a).busy) await tg.send(t[a.id], `🏁 Чатов Claude и Claude Enterprise открыто: ${list.length}, без дела стоят: ${idle}.\nПройти и добить недоделанное? Кнопка добьёт и Neuronet Desktop.`, [[{ label: "▶️ Добить", data: `a:go:${a.id}`, style: "success" }]]);
     state.nudge = slot; // after the send: a failed card comes again
     save();
   }
@@ -1257,6 +1267,7 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  // neuronetOnly: the login is only the work tasks', it never holds Jarvis's own runs
+  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !neuronetOnly(cfg) && !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

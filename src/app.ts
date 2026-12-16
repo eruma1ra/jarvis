@@ -84,7 +84,6 @@ export const allowed = (cfg: Config, from?: { id: number }, chat?: { id: number 
 
 export function createApp(d: AppDeps) {
   const { cfg, state, tg, save } = d;
-  if (neuronetOnly(cfg)) { state.loggedOut = undefined; state.backup = undefined; } // neuronetOnly has no login gate: a lock or a spare saved before it must not hold the runs
   const chat = () => cfg.groupId;
   const cards = makeCards(tg, chat);
   const t = cfg.topics;
@@ -139,7 +138,7 @@ export function createApp(d: AppDeps) {
 
   const sessions = makeSessions({
     tg, cards, chat, query: d.query, recs: () => state.sessions, save, env: d.env, claudePath: d.claudePath,
-    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, kick, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot, signedOut: () => !!state.loggedOut,
+    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, kick, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot, signedOut: () => (!neuronetOnly(cfg) && !!state.loggedOut),
     door: (rec) => ({ thread: rec.thread }), // his word 11-14: the button shows in the chat he writes to, not in another topic
   });
 
@@ -1276,6 +1275,6 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => (!neuronetOnly(cfg) && !!state.loggedOut), alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

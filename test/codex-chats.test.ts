@@ -73,3 +73,10 @@ test("headTail: a big log gives its first line and whole lines of the end only",
   expect(out.length).toBeLessThan(10000);
   expect(() => out.slice(1).forEach((l) => JSON.parse(l))).not.toThrow();
 });
+
+test("headTail: a first line longer than one read chunk comes whole", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cx-")), f = join(dir, "r.jsonl");
+  const meta = JSON.stringify({ type: "session_meta", payload: { id: "big", cwd: "/p", base_instructions: "y".repeat(300_000) } });
+  writeFileSync(f, [meta, ...Array.from({ length: 20000 }, (_, i) => JSON.stringify({ n: i, pad: "x".repeat(40) }))].join("\n"));
+  expect(headTail(f).split("\n")[0]).toBe(meta);
+});

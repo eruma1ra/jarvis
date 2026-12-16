@@ -11,11 +11,13 @@ const TAIL = 256 * 1024;
 /** The first line (session_meta) and the last 256 KB: a long chat's whole history is never read, the service loop stays free. */
 export function headTail(f: string, size = statSync(f).size) {
   if (size <= TAIL * 2) return readFileSync(f, "utf8");
-  const fd = openSync(f, "r"), head = Buffer.alloc(64 * 1024), tail = Buffer.alloc(TAIL);
+  const fd = openSync(f, "r");
   try {
-    readSync(fd, head, 0, head.length, 0); readSync(fd, tail, 0, TAIL, size - TAIL);
-    const h = head.toString("utf8"), t = tail.toString("utf8");
-    return `${h.slice(0, h.indexOf("\n"))}\n${t.slice(t.indexOf("\n") + 1)}`; // whole lines only
+    let head = "";
+    for (let at = 0, buf = Buffer.alloc(64 * 1024); !head.includes("\n") && at < size; at += buf.length) head += buf.toString("utf8", 0, readSync(fd, buf, 0, buf.length, at));
+    const tail = Buffer.alloc(TAIL); readSync(fd, tail, 0, TAIL, size - TAIL);
+    const t = tail.toString("utf8");
+    return `${head.slice(0, head.indexOf("\n"))}\n${t.slice(t.indexOf("\n") + 1)}`; // the whole first line (session_meta can be big), whole lines of the end
   } finally { closeSync(fd); }
 }
 

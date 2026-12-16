@@ -6,7 +6,7 @@ import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, MODELS, TOPICS, modelName, type Agent } from "./agents";
 import type { DesktopChat } from "./desktop-chats";
-import { claudeAccounts, codexChats } from "./codex-chats";
+import { claudeAccounts } from "./claude-accounts";
 import { neuronetOnly } from "./neuronet";
 import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
 import type { Hub } from "./github";
@@ -327,8 +327,8 @@ export function createApp(d: AppDeps) {
       });
     const land = tool("land", "Владелец сам сказал влить этот PR: «влей», «в очередь», «когда чисто — вливай». Служба вольёт его, когда ревью чистое и проверки зелёные. Без его слова не зови.", { pr: z.string().describe("Ссылка на PR") },
       async (a) => ok(await wish(rec, a.pr)));
-    const chats = tool("chats", "Живые чаты владельца: Claude Enterprise и Claude (чаты Claude Desktop на этом Mac, по аккаунтам), Neuronet Desktop (открытые вкладки), Codex (его чаты Codex CLI за 3 дня). Стоит чат или занят, последние слова владельца и конец последнего ответа чата. Сессий Jarvis здесь нет.",
-      { where: z.enum(["enterprise", "claude", "desktop", "codex", "all"]).describe("enterprise — Claude Enterprise, claude — Claude личный, desktop — Neuronet Desktop, codex — Codex, all — все") },
+    const chats = tool("chats", "Живые чаты владельца: Claude Enterprise и Claude (чаты Claude Desktop на этом Mac, по аккаунтам), Neuronet Desktop (открытые вкладки). Стоит чат или занят, последние слова владельца и конец последнего ответа чата. Сессий Jarvis здесь нет.",
+      { where: z.enum(["enterprise", "claude", "desktop", "all"]).describe("enterprise — Claude Enterprise, claude — Claude личный, desktop — Neuronet Desktop, all — все") },
       async ({ where }) => {
         // The same list the PR topic shows: where each PR stands in the pipeline, so the finisher names the step that is left.
         const prs = await openPrs(d.paperclip, d.hub, { cached: true }).then((j) => j.prs.map((pr) => `- ${pr.repo.split("/")[1]}#${pr.number} — ${phase(pr)}${pr.isDraft ? ", драфт" : ""}${pr.isInMergeQueue ? ", в очереди" : ""} — ${short(pr.title, 70)} ${pr.url}`).join("\n") || "нет", () => "не прочитались");
@@ -351,13 +351,6 @@ export function createApp(d: AppDeps) {
             return [`### ${c.title} (id ${c.id})`, `${c.busy ? "занят" : "стоит"} · последняя запись ${ago(c.at)}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
               `Он: ${short(c.user, 400)}`, `Чат: ${c.answer.slice(-1800)}`].join("\n");
           }).join("\n\n") || "Открытых чатов нет."}`);
-        }
-        if (where === "codex" || where === "all") {
-          const list = codexChats();
-          parts.push(`## Codex — сам не пиши, дай ему команду \`cd <папка> && codex resume <id>\`\n\n${list.map((c) => {
-            return [`### ${c.title} (id ${c.id}, папка ${c.cwd})`, `последняя запись ${ago(c.at)}`,
-              `Он: ${short(c.user, 400)}`, `Чат: ${c.answer.slice(-1800)}`].join("\n");
-          }).join("\n\n") || "Чатов за 3 дня нет."}`);
         }
         return ok(`${parts.join("\n\n")}\n\n## Его открытые PR\n${prs}`);
       });

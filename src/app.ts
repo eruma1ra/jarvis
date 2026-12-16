@@ -90,8 +90,6 @@ export function createApp(d: AppDeps) {
   /** A lost Claude login fails every agent at once: one alert, edited when the login is back, never a line per failure. */
   const log = (...a: unknown[]) => {
     d.log(...a);
-    // neuronetOnly: only work tasks use his login, and a task's own topic tells him to sign in; it must not stop Jarvis's Neuronet runs.
-    if (neuronetOnly(cfg)) return;
     if (state.loggedOut || !LOGGED_OUT.test(a.map(String).join(" "))) return;
     if (state.backup && Date.now() - state.backup.at < SPARE_LOOK / 6) return; // a run started on the main login just before the move
     if (!state.backup && d.spare(true)) { // the main login is lost: the spare token carries the work, Входящие too (Slack goes through Neuronet)
@@ -106,7 +104,6 @@ export function createApp(d: AppDeps) {
   };
   /** Whether Claude answers again; `claude auth status` says loggedIn for any token, valid or not, so this asks for a real answer. */
   async function loginBack() {
-    if (neuronetOnly(cfg)) return true; // Jarvis's runs go through Neuronet: no login of his to watch, a work task reports its own
     const b = state.backup, was = state.loggedOut, now = Date.now();
     if (!was && (!b || now - (b.tried ?? b.at) < SPARE_LOOK)) return true;
     if (b) b.tried = now;
@@ -138,7 +135,7 @@ export function createApp(d: AppDeps) {
 
   const sessions = makeSessions({
     tg, cards, chat, query: d.query, recs: () => state.sessions, save, env: d.env, claudePath: d.claudePath,
-    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, kick, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot, signedOut: () => (!neuronetOnly(cfg) && !!state.loggedOut),
+    model: cfg.model ?? "claude-opus-5-5", briefDir: d.briefDir, idleMs: d.idleMs, tools, log, lockedBy, kick, off: isOff, limit: noteLimit, autopilot: () => !!state.autopilot, signedOut: () => !!state.loggedOut,
     door: (rec) => ({ thread: rec.thread }), // his word 11-14: the button shows in the chat he writes to, not in another topic
   });
 
@@ -1268,6 +1265,7 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => (!neuronetOnly(cfg) && !!state.loggedOut), alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  // neuronetOnly: the login is only the work tasks', it never holds Jarvis's own runs
+  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !neuronetOnly(cfg) && !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

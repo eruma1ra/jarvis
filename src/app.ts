@@ -7,6 +7,7 @@ import { cards as makeCards } from "./cards";
 import { AGENTS, MODELS, TOPICS, modelName, type Agent } from "./agents";
 import type { DesktopChat } from "./desktop-chats";
 import { claudeAccounts, codexChats } from "./codex-chats";
+import { neuronetOnly } from "./neuronet";
 import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
 import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
@@ -89,6 +90,8 @@ export function createApp(d: AppDeps) {
   /** A lost Claude login fails every agent at once: one alert, edited when the login is back, never a line per failure. */
   const log = (...a: unknown[]) => {
     d.log(...a);
+    // neuronetOnly: only work tasks use his login, and a task's own topic tells him to sign in; it must not stop Jarvis's Neuronet runs.
+    if (neuronetOnly(cfg)) return;
     if (state.loggedOut || !LOGGED_OUT.test(a.map(String).join(" "))) return;
     if (state.backup && Date.now() - state.backup.at < SPARE_LOOK / 6) return; // a run started on the main login just before the move
     if (!state.backup && d.spare(true)) { // the main login is lost: the spare token carries the work, Входящие too (Slack goes through Neuronet)

@@ -1,5 +1,5 @@
 // His own Codex CLI chats for the finisher: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl. Workers of Jarvis and Paperclip use other CODEX_HOME dirs, so they never show here.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -7,6 +7,17 @@ import { basename, join } from "node:path";
 export type CodexChat = { id: string; title: string; cwd: string; busy: boolean; user: string; answer: string; at: number; subagent: boolean };
 const ROOT = join(homedir(), ".codex/sessions");
 const DAYS = 3 * 86_400_000;
+const TAIL = 256 * 1024;
+/** The first line (session_meta) and the last 256 KB: a long chat's whole history is never read, the service loop stays free. */
+export function headTail(f: string, size = statSync(f).size) {
+  if (size <= TAIL * 2) return readFileSync(f, "utf8");
+  const fd = openSync(f, "r"), head = Buffer.alloc(64 * 1024), tail = Buffer.alloc(TAIL);
+  try {
+    readSync(fd, head, 0, head.length, 0); readSync(fd, tail, 0, TAIL, size - TAIL);
+    const h = head.toString("utf8"), t = tail.toString("utf8");
+    return `${h.slice(0, h.indexOf("\n"))}\n${t.slice(t.indexOf("\n") + 1)}`; // whole lines only
+  } finally { closeSync(fd); }
+}
 
 /** The text of a message line; context the CLI injects (`# AGENTS.md instructions…`, `<environment_context>` and the like) is not his word.
  *  Only these known blocks: his own text may start with `<` too (`<task>…`, pasted HTML, an attached image). */
@@ -38,7 +49,7 @@ export function codexChats(root = ROOT, now = Date.now()): CodexChat[] {
   for (const f of new Bun.Glob("*/*/*/rollout-*.jsonl").scanSync({ cwd: root, absolute: true })) {
     const at = statSync(f).mtimeMs;
     if (now - at > DAYS) continue;
-    const t = codexTail(readFileSync(f, "utf8"));
+    const t = codexTail(headTail(f));
     if (t.id && !t.subagent) out.push({ ...t, title: basename(t.cwd) || t.user.slice(0, 40), at });
   }
   return out.sort((a, b) => b.at - a.at);

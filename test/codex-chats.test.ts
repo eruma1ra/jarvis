@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeAccounts, codexChats, codexTail } from "../src/codex-chats";
+import { claudeAccounts, codexChats, codexTail, headTail } from "../src/codex-chats";
 
 const msg = (role: string, t: string) => JSON.stringify({ type: "response_item", payload: { type: "message", role, content: [{ type: "input_text", text: t }] } });
 
@@ -62,4 +62,14 @@ test("codexChats: subagent rollouts are not his chats", () => {
   writeFileSync(join(day, "rollout-a.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "a", cwd: "/p", thread_source: "user" } }));
   writeFileSync(join(day, "rollout-s.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "s", cwd: "/p", source: { subagent: { thread_spawn: { parent_thread_id: "a" } } }, thread_source: "subagent" } }));
   expect(codexChats(root).map((c) => c.id)).toEqual(["a"]);
+});
+
+test("headTail: a big log gives its first line and whole lines of the end only", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cx-")), f = join(dir, "r.jsonl");
+  const meta = JSON.stringify({ type: "session_meta", payload: { id: "big", cwd: "/p" } });
+  writeFileSync(f, [meta, ...Array.from({ length: 20000 }, (_, i) => JSON.stringify({ n: i, pad: "x".repeat(40) }))].join("\n"));
+  const out = headTail(f).split("\n");
+  expect(out[0]).toBe(meta);
+  expect(out.length).toBeLessThan(10000);
+  expect(() => out.slice(1).forEach((l) => JSON.parse(l))).not.toThrow();
 });

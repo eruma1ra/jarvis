@@ -1189,7 +1189,7 @@ export function createApp(d: AppDeps) {
     const h = Number(hour!.slice(0, 2)), slot = `${date} ${h >= SWEEP[1]! ? 2 : 1}`;
     if (h < SWEEP[0]! || state.nudge === slot) return;
     const list = (await outside()) ?? [], idle = list.filter((p) => p.status === "idle").length;
-    if (idle && !agentDesk(a).busy) await tg.send(t[a.id], `🏁 Чатов Claude и Claude Enterprise открыто: ${list.length}, без дела стоят: ${idle}.\nПройти и добить недоделанное? Кнопка добьёт и Neuronet Desktop, и Codex.`, [[{ label: "▶️ Добить", data: `a:go:${a.id}`, style: "success" }]]);
+    if (idle && !agentDesk(a).busy) await tg.send(t[a.id], `🏁 Чатов Claude и Claude Enterprise открыто: ${list.length}, без дела стоят: ${idle}.\nПройти и добить недоделанное? Кнопка добьёт и Neuronet Desktop.`, [[{ label: "▶️ Добить", data: `a:go:${a.id}`, style: "success" }]]);
     state.nudge = slot; // after the send: a failed card comes again
     save();
   }

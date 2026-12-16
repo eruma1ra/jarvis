@@ -6,7 +6,7 @@ import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, MODELS, TOPICS, modelName, type Agent } from "./agents";
 import type { DesktopChat } from "./desktop-chats";
-import { claudeAccounts, codexChats, detached, stopDetached } from "./codex-chats";
+import { claudeAccounts, codexChats, detached, KICK_MARK, kickCmd } from "./codex-chats";
 import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
 import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
@@ -248,7 +248,7 @@ export function createApp(d: AppDeps) {
     if (c.busy) return "Этот чат сейчас занят. Не мешай ему.";
     const no = once(`codex:${id}`, message);
     if (no) return no.deny;
-    const p = detached(["codex", "exec", "resume", id, `${message}\n\n${KICK_RULE}`], c.cwd);
+    const p = detached(kickCmd(id, `${message}\n\n${KICK_RULE}`), c.cwd);
     void p.exited.then((code) => d.log("kick-codex", id, `exit ${code}`));
     return "Отправлено.";
   }
@@ -407,7 +407,7 @@ export function createApp(d: AppDeps) {
     getSnapshot: () => state.off, setSnapshot: (s) => { state.off = s; save(); },
     resume: (keys) => keys.forEach((k) => { const r = state.sessions[k]; if (r) sessions.send(r, "Работу прервал выключатель. Продолжай с того места, где остановился."); }),
     claude: (args) => d.sh(["claude", ...args]),
-    stopCodex: () => (stopDetached(), d.sh(["pkill", "-f", CODEX_MARK])),
+    stopCodex: () => d.sh(["pkill", "-f", `${CODEX_MARK}|${KICK_MARK}`]), // workers and the finisher's kicks
   });
 
   /** How much of the plan is left, and one card when Claude warns. */

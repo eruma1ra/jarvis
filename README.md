@@ -28,7 +28,7 @@ flowchart LR
 - **Sessions** — `src/sessions.ts`. A topic maps to a resumable SDK session; it auto-compacts at 200k tokens and restarts from the last report past 450k.
 - **Cards** — `src/cards.ts`. `AskUserQuestion`, permission prompts and every outward action become inline-button cards. No timeouts.
 - **Guard** — `src/guard.ts` reads the full command and the script it runs; `bin/gh` sits first in `PATH` and sees the real argv. Merges, queueing, un-drafting, sending in the owner's name, Neuronet writes and browser clicks on Slack/Google/Atlassian/GitHub/Zoom all go through a card.
-- **Model proxy** — `src/neuronet.ts`. Claude runs on Jarvis's own subscription token first; on 401/403/429/5xx that login falls back to Neuronet Desktop for 10 minutes. `curl 127.0.0.1:3213/stats` shows the routing.
+- **Model proxy** — `src/neuronet.ts`. Claude runs on Jarvis's own subscription token first; on 401/403/429/5xx that login falls back to Neuronet Desktop for 10 minutes. With `neuronetOnly`, Jarvis's own runs skip the subscription and go to Neuronet at once; work tasks keep the subscription-first order. `curl 127.0.0.1:3213/stats` shows the routing.
 - **PR conveyor** — `src/conveyor.ts`, `src/github.ts`. A 2-minute tick decides each PR, the Paperclip review loop fixes it, Jarvis lands it on 🚀 when review is clean and required checks are green.
 - **Self-improvement** — `src/reflect.ts`. At 08:00 and 20:00 (Vladivostok) the code builds an *agent → tool → outcome* graph from new transcripts; Sonnet proposes brief fixes and the Jarvis chat applies them.
 
@@ -40,7 +40,7 @@ flowchart LR
 | 🛠 Work | Coding tasks; each task gets its own topic and worktree. | 🧭 What next · 🥊 Stress-test plan |
 | 📋 PR | Clean-review cards and the pinned PR list. | 📋 All PRs · 🔁 Review all |
 | 🎫 Jira | Your tickets in the `jiraProjects` of `me.json` (a project outside the list is not seen); pinned panel with Service Desk / everything else. | 🛟 Service Desk · 🗂 Everything else |
-| 📥 Inbox | What people want from you in Slack, GitHub, Jira and Neuronet mail. | — |
+| 📥 Inbox | What people want from you: Slack mentions (DMs are not collected), GitHub, Jira and Neuronet mail. | — |
 | ❓ Questions | Where agents come for a decision. | — |
 | 🚨 Alerts | Things to look at. | — |
 | 🤖 Agents | Who does what, why, on which model; model picker. | — |
@@ -88,12 +88,13 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.jarvis.plist
 
 Restart: `launchctl kickstart -k gui/$(id -u)/local.jarvis` · logs: `tail -f logs/jarvis.log`
 
-Two flags in `config.json` decide how Claude is reached:
+Three flags in `config.json` decide how Claude is reached:
 
 | Flag | Effect |
 |---|---|
 | `tokenOnly: true` | Sessions use only Jarvis's own token from `bin/jarvis-login`, never the Claude CLI login on the Mac. |
 | `neuronet: true` | Every Claude run goes through the local proxy `127.0.0.1:3213`; when the subscription refuses, it falls back to Neuronet Desktop for 10 minutes. Turn it on only with Neuronet Desktop installed and signed in. |
+| `neuronetOnly: true` | Needs `neuronet: true`. Jarvis's own runs (chat, agents, inbox, checks) go straight to Neuronet Desktop, never trying the subscription. Work tasks are the exception and keep the routing above. Set it to `false` (or drop it) to get the old order back. |
 
 `setup` writes `ownerId`, `groupId` and `topics` itself — leave them out; a prefilled topic id is never created.
 

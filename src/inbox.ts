@@ -1,4 +1,4 @@
-// Входящие: what people want from him, from Slack, GitHub, Jira and Neuronet mail. Pure: raw answers in, items and screens out.
+// Входящие: what people want from him, from Slack mentions (no DMs: the Neuronet search leaves them out), GitHub, Jira and Neuronet mail. Pure: raw answers in, items and screens out.
 // Telegram is someone else's server, so an item carries who, where and a link, never the text of a message.
 import { ME } from "./me";
 import { esc, short, type Btn } from "./conveyor";

@@ -2,13 +2,18 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeAccounts, codexChats, codexTail, detached, stopDetached } from "../src/codex-chats";
+import { claudeAccounts, codexChats, codexTail, KICK_MARK, kickCmd } from "../src/codex-chats";
 
 const msg = (role: string, t: string) => JSON.stringify({ type: "response_item", payload: { type: "message", role, content: [{ type: "input_text", text: t }] } });
 
 test("codexTail: skips injected context, keeps his last words and the last answer", () => {
-  const raw = [JSON.stringify({ type: "session_meta", payload: { id: "x1", cwd: "/a/proj" } }), msg("user", "# AGENTS.md instructions"), msg("user", "<environment>"), msg("user", "сделай"), msg("assistant", "готово")].join("\n");
+  const raw = [JSON.stringify({ type: "session_meta", payload: { id: "x1", cwd: "/a/proj" } }), msg("user", "# AGENTS.md instructions"), msg("user", "<environment_context>"), msg("user", "сделай"), msg("assistant", "готово")].join("\n");
   expect(codexTail(raw)).toEqual({ id: "x1", cwd: "/a/proj", user: "сделай", answer: "готово", busy: false });
+});
+
+test("codexTail: his message that starts with < is his; only known blocks are dropped", () => {
+  const raw = [msg("user", "старое"), msg("user", "<task>Исправь ошибку</task>"), msg("user", "<user_instructions>x</user_instructions>"), msg("user", "<permissions instructions>y")].join("\n");
+  expect(codexTail(raw).user).toBe("<task>Исправь ошибку</task>");
 });
 
 test("codexTail: his message that starts with a Markdown heading is his", () => {
@@ -34,11 +39,11 @@ test("codexChats: recent only, busy while a turn is open however old the log", (
   expect(codexChats(root).map((c) => [c.id, c.busy])).toEqual([["a", false], ["d", false], ["b", true]]);
 });
 
-test("detached: stopDetached kills what the finisher started", async () => {
-  const p = detached(["sleep", "30"], tmpdir());
-  stopDetached();
-  await p.exited;
-  expect(p.signalCode).toBe("SIGTERM");
+test("kickCmd: carries the /off marker and works outside a git repo", () => {
+  const cmd = kickCmd("x1", "hi");
+  expect(cmd).toContain(KICK_MARK);
+  expect(cmd).toContain("--skip-git-repo-check");
+  expect(new RegExp(`cache/jarvis-codex/out|${KICK_MARK}`).test(cmd.join(" "))).toBe(true); // the /off pattern finds it
 });
 
 test("claudeAccounts: cliSessionId → account dir", () => {

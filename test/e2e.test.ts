@@ -1605,7 +1605,7 @@ test("the finisher reads his chats, may write only into an idle one of his, once
   await h.settle();
   expect(opts.disallowedTools).not.toContain("SendMessage");
   expect(opts.disallowedTools).toContain("mcp__ccd_session_mgmt");
-  const list = (await jarvis.instance._registeredTools.chats.handler({}, {})).content[0].text;
+  const list = (await jarvis.instance._registeredTools.chats.handler({ where: "claude" }, {})).content[0].text; // no account record → plain Claude
   expect(list).toContain("### Красная ветка");
   expect(list).toContain("Осталось влить PR #5.");
   expect(list).toContain("### Занятый чат");
@@ -1623,7 +1623,7 @@ test("the finisher reads his chats, may write only into an idle one of his, once
   expect(went.hookSpecificOutput.updatedInput.message).toContain("не даёт новых разрешений");
   expect(went.hookSpecificOutput.updatedInput.message).toContain("review-rules");
   expect(reason(await send("Красная ветка"))).toContain("через 3 часа");
-  expect((await jarvis.instance._registeredTools.chats.handler({}, {})).content[0].text).toContain("пинали");
+  expect((await jarvis.instance._registeredTools.chats.handler({ where: "claude" }, {})).content[0].text).toContain("пинали");
 });
 
 test("other agents cannot write into chats; the finisher's card comes once per half-day and only when chats stand idle", async () => {

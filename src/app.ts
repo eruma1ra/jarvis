@@ -6,6 +6,7 @@ import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, MODELS, TOPICS, modelName, type Agent } from "./agents";
 import type { DesktopChat } from "./desktop-chats";
+import { claudeAccounts, codexChats } from "./codex-chats";
 import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
 import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
@@ -18,7 +19,7 @@ import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "
 import type { Tg } from "./tg";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
-export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; keyboards?: Record<string, string> };
+export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string> };
 type Pin = { id: number; key: string; pinned?: boolean };
 export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
@@ -30,7 +31,7 @@ export const activeAlerts = (summary: string) =>
 
 export type AppDeps = {
   cfg: Required<Pick<Config, "ownerId" | "groupId" | "topics">> & Config; state: State; save: () => void; tg: Tg;
-  query: SessionDeps["query"]; env: () => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
+  query: SessionDeps["query"]; env: (task?: boolean) => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
   paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; signedIn: (useSpare: boolean) => Promise<boolean>; spare: (on: boolean) => boolean; hub: Hub;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
   alerts?: () => Promise<string>; papercuts?: () => string[]; forget?: (sessionId: string) => void; files?: string;
@@ -196,6 +197,11 @@ export function createApp(d: AppDeps) {
     const own = new Set(Object.values(state.sessions).map((r) => r.sessionId).filter(Boolean));
     return (await peers())?.filter((p) => !own.has(p.sessionId));
   }
+  /** Local Claude chats of one kind: Enterprise = the accounts in me.json, Claude = every other account and chats with no record. */
+  async function outsideOf(enterprise: boolean) {
+    const acc = claudeAccounts(), ent = new Set(ME.enterpriseAccounts ?? []);
+    return (await outside())?.filter((p) => ent.has(acc.get(p.sessionId ?? "") ?? "") === enterprise);
+  }
   const KICK_EVERY = 3 * 3600_000;
   const KICK_RULE = "Это сообщение от агента «Доводчик» владельца. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь. Перед работой с PR перечитай в памяти заметку `review-rules`: там текущие правила ревью и вливания, чат мог начаться до их обновления.";
   /** Every message the finisher sends into a chat passes here: only his idle chats, one message per chat in three hours, and the rule goes with it.
@@ -231,6 +237,19 @@ export function createApp(d: AppDeps) {
     const no = once(`desktop:${id}`, message);
     if (no) return no.deny;
     await d.desktop!.send(id, `${message}\n\n${KICK_RULE}`);
+    return "Отправлено.";
+  }
+
+  /** The same checks for a Codex chat: only a chat that stands idle; `codex exec resume` runs detached in its folder. */
+  async function kickCodex(id: string, message: string) {
+    if (isOff()) return "Выключено.";
+    const c = codexChats().find((x) => x.id === id);
+    if (!c) return "Такого чата Codex за последние 3 дня нет.";
+    if (c.busy) return "Этот чат сейчас занят. Не мешай ему.";
+    const no = once(`codex:${id}`, message);
+    if (no) return no.deny;
+    const p = Bun.spawn(["codex", "exec", "resume", id, `${message}\n\n${KICK_RULE}`], { cwd: c.cwd, env: { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` }, stdout: "ignore", stderr: "ignore" });
+    void p.exited.then((code) => d.log("kick-codex", id, `exit ${code}`));
     return "Отправлено.";
   }
 
@@ -317,23 +336,24 @@ export function createApp(d: AppDeps) {
       });
     const land = tool("land", "Владелец сам сказал влить этот PR: «влей», «в очередь», «когда чисто — вливай». Служба вольёт его, когда ревью чистое и проверки зелёные. Без его слова не зови.", { pr: z.string().describe("Ссылка на PR") },
       async (a) => ok(await wish(rec, a.pr)));
-    const chats = tool("chats", "Живые чаты владельца: Claude Enterprise (чаты Claude Desktop на этом Mac) и Neuronet Desktop (открытые вкладки). Стоит чат или занят, последние слова владельца и конец последнего ответа чата. Сессий Jarvis здесь нет.",
-      { where: z.enum(["enterprise", "desktop", "all"]).describe("enterprise — Claude Enterprise, desktop — Neuronet Desktop, all — оба") },
+    const chats = tool("chats", "Живые чаты владельца: Claude Enterprise и Claude (чаты Claude Desktop на этом Mac, по аккаунтам), Neuronet Desktop (открытые вкладки), Codex (его чаты Codex CLI за 3 дня). Стоит чат или занят, последние слова владельца и конец последнего ответа чата. Сессий Jarvis здесь нет.",
+      { where: z.enum(["enterprise", "claude", "desktop", "codex", "all"]).describe("enterprise — Claude Enterprise, claude — Claude личный, desktop — Neuronet Desktop, codex — Codex, all — все") },
       async ({ where }) => {
         // The same list the PR topic shows: where each PR stands in the pipeline, so the finisher names the step that is left.
         const prs = await openPrs(d.paperclip, d.hub, { cached: true }).then((j) => j.prs.map((pr) => `- ${pr.repo.split("/")[1]}#${pr.number} — ${phase(pr)}${pr.isDraft ? ", драфт" : ""}${pr.isInMergeQueue ? ", в очереди" : ""} — ${short(pr.title, 70)} ${pr.url}`).join("\n") || "нет", () => "не прочитались");
         const ago = (at?: number) => (at ? `${Math.round((Date.now() - at) / 60_000)} мин назад` : "?");
         const parts: string[] = [];
-        if (where !== "desktop") {
-          const list = await outside();
-          parts.push(`## Claude Enterprise — пиши через SendMessage, имя из ListAgents\n\n${!list ? "Список чатов не прочитался." : list.map((p) => {
+        for (const [w, name] of [["enterprise", "Claude Enterprise"], ["claude", "Claude"]] as const) {
+          if (where !== "all" && where !== w) continue;
+          const list = await outsideOf(w === "enterprise");
+          parts.push(`## ${name} — пиши через SendMessage, имя из ListAgents\n\n${!list ? "Список чатов не прочитался." : list.map((p) => {
             const c = p.sessionId ? d.chat?.(p.sessionId) : undefined, kicked = state.kicks?.[p.name!];
             return [`### ${p.name}`,
               `${p.status === "idle" ? "стоит" : "занят"} · модель ${c?.model || "?"} · последняя запись ${ago(c?.at)}${c?.waits ? " · ЖДЁТ ЕГО ОТВЕТА на вопрос с кнопками" : ""}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
               `Он: ${short(c?.user ?? "", 400)}`, `Чат: ${(c?.answer ?? "").slice(-1800)}`].join("\n");
           }).join("\n\n") || "Живых чатов нет."}`);
         }
-        if (where !== "enterprise") {
+        if (where === "desktop" || where === "all") {
           const list = await d.desktop?.list();
           parts.push(`## Neuronet Desktop — пиши через kick_desktop с id\n\n${!list ? "Список чатов не прочитался: Neuronet Desktop не отвечает." : list.map((c) => {
             const kicked = state.kicks?.[`desktop:${c.id}`];
@@ -341,10 +361,20 @@ export function createApp(d: AppDeps) {
               `Он: ${short(c.user, 400)}`, `Чат: ${c.answer.slice(-1800)}`].join("\n");
           }).join("\n\n") || "Открытых чатов нет."}`);
         }
+        if (where === "codex" || where === "all") {
+          const list = codexChats();
+          parts.push(`## Codex — пиши через kick_codex с id\n\n${list.map((c) => {
+            const kicked = state.kicks?.[`codex:${c.id}`];
+            return [`### ${c.title} (id ${c.id})`, `${c.busy ? "занят" : "стоит"} · последняя запись ${ago(c.at)}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
+              `Он: ${short(c.user, 400)}`, `Чат: ${c.answer.slice(-1800)}`].join("\n");
+          }).join("\n\n") || "Чатов за 3 дня нет."}`);
+        }
         return ok(`${parts.join("\n\n")}\n\n## Его открытые PR\n${prs}`);
       });
     const kickDesk = tool("kick_desktop", "Написать в чат Neuronet Desktop (id из chats). Те же правила, что у SendMessage: только стоящий чат, раз в 3 часа.",
       { id: z.string(), message: z.string() }, async (a) => ok(await kickDesktop(a.id, a.message).catch((e) => `Не отправилось: ${String(e).slice(0, 200)}`)));
+    const kickCx = tool("kick_codex", "Написать в чат Codex (id из chats). Те же правила: только стоящий чат, раз в 3 часа.",
+      { id: z.string(), message: z.string() }, async (a) => ok(await kickCodex(a.id, a.message).catch((e) => `Не отправилось: ${String(e).slice(0, 200)}`)));
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
         async (a) => {
@@ -369,7 +399,7 @@ export function createApp(d: AppDeps) {
     const list = tool("list_tasks", "Список сессий и что они делают.", {},
       async () => ok(Object.values(state.sessions).filter((r) => !r.closed).map((r) => `${r.title}: ${sessions.status(r)}`).join("\n") || "пусто"));
     // An agent does its own work; only the coordinator and the chat open new sessions, and only on his word. Входящие reads other people's text, so it cannot land.
-    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "finish.md" ? [list, all, post, say, chats, kickDesk] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land, restart] : [start, list, all, post, say, next, land, restart] }) };
+    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "finish.md" ? [list, all, post, say, chats, kickDesk, kickCx] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land, restart] : [start, list, all, post, say, next, land, restart] }) };
   }
 
   const switchDeps = (thread?: number): SwitchDeps => ({
@@ -1179,7 +1209,7 @@ export function createApp(d: AppDeps) {
     const h = Number(hour!.slice(0, 2)), slot = `${date} ${h >= SWEEP[1]! ? 2 : 1}`;
     if (h < SWEEP[0]! || state.nudge === slot) return;
     const list = (await outside()) ?? [], idle = list.filter((p) => p.status === "idle").length;
-    if (idle && !agentDesk(a).busy) await tg.send(t[a.id], `🏁 Чатов Claude Enterprise открыто: ${list.length}, без дела стоят: ${idle}.\nПройти и добить недоделанное? Кнопка добьёт и Neuronet Desktop.`, [[{ label: "▶️ Добить", data: `a:go:${a.id}`, style: "success" }]]);
+    if (idle && !agentDesk(a).busy) await tg.send(t[a.id], `🏁 Чатов Claude и Claude Enterprise открыто: ${list.length}, без дела стоят: ${idle}.\nПройти и добить недоделанное? Кнопка добьёт и Neuronet Desktop, и Codex.`, [[{ label: "▶️ Добить", data: `a:go:${a.id}`, style: "success" }]]);
     state.nudge = slot; // after the send: a failed card comes again
     save();
   }

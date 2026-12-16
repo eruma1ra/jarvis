@@ -11,7 +11,7 @@ import { createApp, newState, type Config, type State, type Topics } from "./app
 import { cronCallAllowed } from "./guard";
 import { github } from "./github";
 import { serve } from "./http";
-import { NEURONET_PORT, neuronetProxy } from "./neuronet";
+import { NEURONET_PORT, neuronetOnly, neuronetProxy } from "./neuronet";
 import { parseGithub, parseMail, slackItems, type Item } from "./inbox";
 import { TICKET_FIELDS, parseTickets } from "./jira";
 import { cloudId, cloudResult } from "./cloud";
@@ -60,10 +60,13 @@ let onSpare = false;
 const spare = () => (existsSync(CLAUDE_TOKEN) ? readFileSync(CLAUDE_TOKEN, "utf8").trim() : "");
 
 /** Sessions must not inherit a parent Claude's identity or sockets. */
-function env(cfg: Config, useSpare = onSpare, cli = false) {
+function env(cfg: Config, useSpare = onSpare, cli = false, task = false) {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|ANTHROPIC)/.test(k)) out[k] = v;
   const dir = cfg.claudeConfigDir ? { CLAUDE_CONFIG_DIR: cfg.claudeConfigDir } : {};
+  // neuronetOnly: Jarvis's own runs (chat, agents, inbox, checks) never touch the subscription: the placeholder key sends them to Neuronet Desktop.
+  // Work tasks (task) keep the owner's login below, they do his real work.
+  if (neuronetOnly(cfg, task)) return { ...out, PATH, ...dir, ANTHROPIC_API_KEY: "neuronet-desktop", ANTHROPIC_BASE_URL: `http://127.0.0.1:${NEURONET_PORT}` };
   // tokenOnly: the subscription is only the account behind Jarvis's own token (bin/jarvis-login), never the CLI login on this Mac.
   // cli: a run that needs claude.ai connectors (the Slack inbox) keeps the CLI login, a token sees none (Slack was unread 11-16…11-18).
   // The proxy still tries the subscription first, and a refusal moves only this login to Neuronet.
@@ -431,7 +434,7 @@ async function run() {
   const booted = Bun.spawnSync(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.toString().trim();
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
-    cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: () => env(cfg), claudePath: claudeBinary(),
+    cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: (task) => env(cfg, onSpare, false, task), claudePath: claudeBinary(),
     briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), forget, spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, chat: chatTail, desktop: desktopChats(sh), log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },

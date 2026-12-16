@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
 // ponytail: the finisher only reports Codex chats with a ready `codex resume <id>`; it never runs Codex itself (no sandbox to copy, no processes to stop).
-export type CodexChat = { id: string; title: string; cwd: string; busy: boolean; user: string; answer: string; at: number; subagent: boolean };
+export type CodexChat = { id: string; title: string; cwd: string; user: string; answer: string; at: number; subagent: boolean };
 const ROOT = join(homedir(), ".codex/sessions");
 const DAYS = 3 * 86_400_000;
 const TAIL = 256 * 1024;
@@ -25,14 +25,13 @@ const INJECTED = /^(<(environment_context|user_instructions|permissions|skills_i
 const text = (p: any) => (p.content ?? []).map((c: any) => c.text ?? "").join("").trim();
 
 export function codexTail(raw: string) {
-  const out = { id: "", cwd: "", user: "", answer: "", busy: false, subagent: false };
+  const out = { id: "", cwd: "", user: "", answer: "", subagent: false };
   for (const l of raw.split("\n")) {
     if (!l) continue;
     try {
       const o = JSON.parse(l), p = o.payload ?? {};
       if (o.type === "session_meta") { out.id = p.id ?? ""; out.cwd = p.cwd ?? ""; out.subagent = p.thread_source === "subagent" || !!p.source?.subagent; }
       else if (o.type === "turn_context") out.cwd = p.cwd || out.cwd; // a chat can move folders mid-way
-      else if (o.type === "event_msg" && /^(task|turn)_(started|complete|aborted)$/.test(p.type)) out.busy = p.type.endsWith("started"); // only shown in the report: a turn that crashed may look open
       else if (o.type === "response_item" && p.type === "message") {
         const t = text(p);
         if (p.role === "assistant" && t) out.answer = t;

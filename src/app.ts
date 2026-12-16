@@ -84,6 +84,7 @@ export const allowed = (cfg: Config, from?: { id: number }, chat?: { id: number 
 
 export function createApp(d: AppDeps) {
   const { cfg, state, tg, save } = d;
+  if (neuronetOnly(cfg)) { state.loggedOut = undefined; state.backup = undefined; } // neuronetOnly has no login gate: a lock or a spare saved before it must not hold the runs
   const chat = () => cfg.groupId;
   const cards = makeCards(tg, chat);
   const t = cfg.topics;
@@ -106,6 +107,7 @@ export function createApp(d: AppDeps) {
   };
   /** Whether Claude answers again; `claude auth status` says loggedIn for any token, valid or not, so this asks for a real answer. */
   async function loginBack() {
+    if (neuronetOnly(cfg)) return true; // Jarvis's runs go through Neuronet: no login of his to watch, a work task reports its own
     const b = state.backup, was = state.loggedOut, now = Date.now();
     if (!was && (!b || now - (b.tried ?? b.at) < SPARE_LOOK)) return true;
     if (b) b.tried = now;
@@ -354,7 +356,7 @@ export function createApp(d: AppDeps) {
         if (where === "codex" || where === "all") {
           const list = codexChats();
           parts.push(`## Codex — сам не пиши, дай ему команду \`cd <папка> && codex resume <id>\`\n\n${list.map((c) => {
-            return [`### ${c.title} (id ${c.id}, папка ${c.cwd})`, `${c.busy ? "ход не закрыт" : "стоит"} · последняя запись ${ago(c.at)}`,
+            return [`### ${c.title} (id ${c.id}, папка ${c.cwd})`, `последняя запись ${ago(c.at)}`,
               `Он: ${short(c.user, 400)}`, `Чат: ${c.answer.slice(-1800)}`].join("\n");
           }).join("\n\n") || "Чатов за 3 дня нет."}`);
         }

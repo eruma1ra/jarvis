@@ -8,7 +8,7 @@ const msg = (role: string, t: string) => JSON.stringify({ type: "response_item",
 
 test("codexTail: skips injected context, keeps his last words and the last answer", () => {
   const raw = [JSON.stringify({ type: "session_meta", payload: { id: "x1", cwd: "/a/proj" } }), msg("user", "# AGENTS.md instructions"), msg("user", "<environment_context>"), msg("user", "сделай"), msg("assistant", "готово")].join("\n");
-  expect(codexTail(raw)).toEqual({ id: "x1", cwd: "/a/proj", user: "сделай", answer: "готово", busy: false, subagent: false });
+  expect(codexTail(raw)).toEqual({ id: "x1", cwd: "/a/proj", user: "сделай", answer: "готово", subagent: false });
 });
 
 test("codexTail: his message that starts with < is his; only known blocks are dropped", () => {
@@ -22,7 +22,7 @@ test("codexTail: his message that starts with a Markdown heading is his", () => 
 
 const ev = (type: string) => JSON.stringify({ type: "event_msg", payload: { type } });
 
-test("codexChats: recent only, busy while a turn is open however old the log", () => {
+test("codexChats: recent only", () => {
   const root = mkdtempSync(join(tmpdir(), "cx-"));
   const day = join(root, "2026/12/16");
   mkdirSync(day, { recursive: true });
@@ -36,7 +36,7 @@ test("codexChats: recent only, busy while a turn is open however old the log", (
   put("rollout-b.jsonl", "b", 60, "task_started", "task_complete", "task_started"); // a tool silent for an hour
   put("rollout-c.jsonl", "c", 5 * 24 * 60);
   put("rollout-d.jsonl", "d", 2, "task_started", "turn_aborted");
-  expect(codexChats(root).map((c) => [c.id, c.busy])).toEqual([["a", false], ["d", false], ["b", true]]);
+  expect(codexChats(root).map((c) => c.id)).toEqual(["a", "d", "b"]);
 });
 
 test("claudeAccounts: cliSessionId → account dir", () => {

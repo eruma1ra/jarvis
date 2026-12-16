@@ -81,7 +81,7 @@ function env(cfg: Config, useSpare = onSpare, task = false) {
 
 /** A one-word answer from Haiku: the only proof the login works (`claude auth status` trusts any token). Bad network = not yet. */
 async function signedIn(cfg: Config, useSpare: boolean) {
-  const p = Bun.spawn([claudeBinary(), "-p", "--model", "claude-haiku-5-5", "Reply with one word: ok"], { cwd: HOME, stdout: "pipe", stderr: "pipe", env: env(cfg, useSpare), timeout: 90_000 });
+  const p = Bun.spawn([claudeBinary(), "-p", "--model", "claude-haiku-5-5", "Reply with one word: ok"], { cwd: HOME, stdout: "pipe", stderr: "pipe", env: env(cfg, useSpare, true), timeout: 90_000 }); // the work-task login: the only one that can be lost; Neuronet errors show in the proxy log
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   return (await p.exited) === 0 && !!out.trim() && !LOGGED_OUT.test(out + err);
 }

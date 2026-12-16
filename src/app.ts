@@ -6,7 +6,7 @@ import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, MODELS, TOPICS, modelName, type Agent } from "./agents";
 import type { DesktopChat } from "./desktop-chats";
-import { claudeAccounts, codexChats, detached, KICK_MARK, KICK_RULE, kickCmd } from "./codex-chats";
+import { claudeAccounts, codexChats } from "./codex-chats";
 import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
 import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
@@ -203,6 +203,7 @@ export function createApp(d: AppDeps) {
     return (await outside())?.filter((p) => ent.has(acc.get(p.sessionId ?? "") ?? "") === enterprise);
   }
   const KICK_EVERY = 3 * 3600_000;
+  const KICK_RULE = "Это сообщение от агента «Доводчик» владельца. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь. Перед работой с PR перечитай в памяти заметку `review-rules`: там текущие правила ревью и вливания, чат мог начаться до их обновления.";
   /** Every message the finisher sends into a chat passes here: only his idle chats, one message per chat in three hours, and the rule goes with it.
    *  Without this the same chat is poked on every run, and a busy one is interrupted. */
   async function kick(input: { to?: string; message?: string }): Promise<{ deny: string } | { input: any }> {
@@ -236,19 +237,6 @@ export function createApp(d: AppDeps) {
     const no = once(`desktop:${id}`, message);
     if (no) return no.deny;
     await d.desktop!.send(id, `${message}\n\n${KICK_RULE}`);
-    return "Отправлено.";
-  }
-
-  /** The same checks for a Codex chat: only a chat that stands idle; `codex exec resume` runs detached in its folder. */
-  async function kickCodex(id: string, message: string) {
-    if (isOff()) return "Выключено.";
-    const c = codexChats().find((x) => x.id === id);
-    if (!c) return "Такого чата Codex за последние 3 дня нет.";
-    if (c.busy) return "Этот чат сейчас занят. Не мешай ему.";
-    const no = once(`codex:${id}`, message);
-    if (no) return no.deny;
-    const p = detached(kickCmd(id, `${message}\n\n${KICK_RULE}`, c.policy), c.cwd);
-    void p.exited.then((code) => d.log("kick-codex", id, `exit ${code}`));
     return "Отправлено.";
   }
 
@@ -362,9 +350,8 @@ export function createApp(d: AppDeps) {
         }
         if (where === "codex" || where === "all") {
           const list = codexChats();
-          parts.push(`## Codex — пиши через kick_codex с id\n\n${list.map((c) => {
-            const kicked = state.kicks?.[`codex:${c.id}`];
-            return [`### ${c.title} (id ${c.id})`, `${c.busy ? "занят" : "стоит"} · последняя запись ${ago(c.at)}${kicked ? ` · пинали ${ago(kicked)}` : ""}`,
+          parts.push(`## Codex — сам не пиши, дай ему команду \`cd <папка> && codex resume <id>\`\n\n${list.map((c) => {
+            return [`### ${c.title} (id ${c.id}, папка ${c.cwd})`, `${c.busy ? "ход не закрыт" : "стоит"} · последняя запись ${ago(c.at)}`,
               `Он: ${short(c.user, 400)}`, `Чат: ${c.answer.slice(-1800)}`].join("\n");
           }).join("\n\n") || "Чатов за 3 дня нет."}`);
         }
@@ -372,8 +359,6 @@ export function createApp(d: AppDeps) {
       });
     const kickDesk = tool("kick_desktop", "Написать в чат Neuronet Desktop (id из chats). Те же правила, что у SendMessage: только стоящий чат, раз в 3 часа.",
       { id: z.string(), message: z.string() }, async (a) => ok(await kickDesktop(a.id, a.message).catch((e) => `Не отправилось: ${String(e).slice(0, 200)}`)));
-    const kickCx = tool("kick_codex", "Написать в чат Codex (id из chats). Те же правила: только стоящий чат, раз в 3 часа.",
-      { id: z.string(), message: z.string() }, async (a) => ok(await kickCodex(a.id, a.message).catch((e) => `Не отправилось: ${String(e).slice(0, 200)}`)));
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
         async (a) => {
@@ -398,7 +383,7 @@ export function createApp(d: AppDeps) {
     const list = tool("list_tasks", "Список сессий и что они делают.", {},
       async () => ok(Object.values(state.sessions).filter((r) => !r.closed).map((r) => `${r.title}: ${sessions.status(r)}`).join("\n") || "пусто"));
     // An agent does its own work; only the coordinator and the chat open new sessions, and only on his word. Входящие reads other people's text, so it cannot land.
-    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "finish.md" ? [list, all, post, say, chats, kickDesk, kickCx] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land, restart] : [start, list, all, post, say, next, land, restart] }) };
+    return { jarvis: createSdkMcpServer({ name: "jarvis", tools: rec.self ? [start, list, all, post, say, next, restart] : rec.brief === "finish.md" ? [list, all, post, say, chats, kickDesk] : rec.brief === "inbox.md" ? [list, all, post, say] : rec.brief ? [list, all, post, say, land, restart] : [start, list, all, post, say, next, land, restart] }) };
   }
 
   const switchDeps = (thread?: number): SwitchDeps => ({
@@ -406,7 +391,7 @@ export function createApp(d: AppDeps) {
     getSnapshot: () => state.off, setSnapshot: (s) => { state.off = s; save(); },
     resume: (keys) => keys.forEach((k) => { const r = state.sessions[k]; if (r) sessions.send(r, "Работу прервал выключатель. Продолжай с того места, где остановился."); }),
     claude: (args) => d.sh(["claude", ...args]),
-    stopCodex: () => d.sh(["pkill", "-f", `${CODEX_MARK}|${KICK_MARK}`]), // workers and the finisher's kicks
+    stopCodex: () => d.sh(["pkill", "-f", CODEX_MARK]),
   });
 
   /** How much of the plan is left, and one card when Claude warns. */

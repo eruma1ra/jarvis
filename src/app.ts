@@ -728,7 +728,9 @@ export function createApp(d: AppDeps) {
     const quoted = String(answered?.text ?? answered?.caption ?? "").slice(0, 1500);
     if (quoted) text = `[Он отвечает на это сообщение: «${quoted}»]\n\n${text}`; // a new session has no idea what he answers to
     hops.clear(); // his word ends a circle of agents
-    if (thread !== t.cloud && !(await loginBack())) return void (await tg.send(thread, LOGIN)); // one plain line, no session that can only crash
+    // neuronetOnly: only a work task's topic needs his login; the chat, the coordinator and the agents run on Neuronet.
+    const needsLogin = !neuronetOnly(cfg) || Object.values(state.sessions).some((r) => r.thread === thread && r.kind === "task");
+    if (thread !== t.cloud && needsLogin && !(await loginBack())) return void (await tg.send(thread, LOGIN)); // one plain line, no session that can only crash
     if (thread === t.work) return sessions.send(coordinator(), WORK_WORDS[text.toLowerCase()] ?? text);
     if (thread === undefined) return sessions.send(chatDesk(), text);
     const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);

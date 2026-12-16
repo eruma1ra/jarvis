@@ -1,26 +1,29 @@
 // His own Codex CLI chats for the finisher: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl. Workers of Jarvis and Paperclip use other CODEX_HOME dirs, so they never show here.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import type { Subprocess } from "bun";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
 export type CodexChat = { id: string; title: string; cwd: string; busy: boolean; user: string; answer: string; at: number };
 const ROOT = join(homedir(), ".codex/sessions");
-const DAYS = 3 * 86_400_000, BUSY = 5 * 60_000;
+const DAYS = 3 * 86_400_000;
 
-/** The text of a message line; context the CLI injects (AGENTS.md, environment) starts with "<" or "#" and is not his word. */
+/** The text of a message line; context the CLI injects (`# AGENTS.md instructions…`, `<environment_context>`) is not his word. */
+const INJECTED = /^(<|# AGENTS\.md instructions)/;
 const text = (p: any) => (p.content ?? []).map((c: any) => c.text ?? "").join("").trim();
 
 export function codexTail(raw: string) {
-  const out = { id: "", cwd: "", user: "", answer: "" };
+  const out = { id: "", cwd: "", user: "", answer: "", busy: false };
   for (const l of raw.split("\n")) {
     if (!l) continue;
     try {
       const o = JSON.parse(l), p = o.payload ?? {};
       if (o.type === "session_meta") { out.id = p.id ?? ""; out.cwd = p.cwd ?? ""; }
+      else if (o.type === "event_msg" && /^(task|turn)_(started|complete|aborted)$/.test(p.type)) out.busy = p.type.endsWith("started"); // a turn runs until it is closed, however long a tool is silent
       else if (o.type === "response_item" && p.type === "message") {
         const t = text(p);
         if (p.role === "assistant" && t) out.answer = t;
-        else if (p.role === "user" && t && !/^[<#]/.test(t)) out.user = t;
+        else if (p.role === "user" && t && !INJECTED.test(t)) out.user = t;
       }
     } catch {}
   }
@@ -34,7 +37,7 @@ export function codexChats(root = ROOT, now = Date.now()): CodexChat[] {
     const at = statSync(f).mtimeMs;
     if (now - at > DAYS) continue;
     const t = codexTail(readFileSync(f, "utf8"));
-    if (t.id) out.push({ ...t, title: basename(t.cwd) || t.user.slice(0, 40), busy: now - at < BUSY, at });
+    if (t.id) out.push({ ...t, title: basename(t.cwd) || t.user.slice(0, 40), at });
   }
   return out.sort((a, b) => b.at - a.at);
 }
@@ -43,8 +46,18 @@ export function codexChats(root = ROOT, now = Date.now()): CodexChat[] {
 export function claudeAccounts(app = join(homedir(), "Library/Application Support/Claude/claude-code-sessions")) {
   const map = new Map<string, string>();
   if (!existsSync(app)) return map;
-  for (const acc of readdirSync(app))
+  for (const acc of readdirSync(app, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)) // .DS_Store and the like are not accounts
     for (const f of new Bun.Glob("*/local_*.json").scanSync({ cwd: join(app, acc), absolute: true }))
       try { const id = JSON.parse(readFileSync(f, "utf8")).cliSessionId; if (id) map.set(id, acc); } catch {}
   return map;
 }
+
+/** `codex exec resume` started by the finisher. /off kills them: they carry no CODEX_MARK. */
+const running = new Set<Subprocess>();
+export function detached(cmd: string[], cwd: string) {
+  const p = Bun.spawn(cmd, { cwd, env: { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` }, stdout: "ignore", stderr: "ignore" });
+  running.add(p);
+  void p.exited.finally(() => running.delete(p));
+  return p;
+}
+export const stopDetached = () => { for (const p of running) p.kill(); };

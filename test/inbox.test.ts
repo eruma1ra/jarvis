@@ -34,3 +34,10 @@ test("a message he already answered is done: any later message of his in a DM, o
   expect(slackItems([asks, his], ME).every((x) => x.at! > 0 && x.who === "P")).toBe(true);
   expect(slackItems([asks, asks], ME).length).toBe(5); // the same message from two searches is one item
 });
+
+test("slackItems: neuronet_slack search_mentions results, his reply in the thread marks it done", () => {
+  const res = (messages: unknown[]) => [{ type: "text", text: JSON.stringify({ messages, total: messages.length }) }];
+  const m = (ts: string, user: string | undefined, thread?: string) => ({ ts, user, username: user ? "P" : undefined, channel: { id: "C1", name: "dev", is_private: false }, permalink: `https://x.slack.com/archives/C1/p${ts}`, ...(thread ? { thread_ts: thread } : {}) });
+  const ME = "U0", got = slackItems([res([m("1.1", "U1"), m("2.1", "U1"), m("3.1", undefined)]), res([m("4.1", ME, "1.1")])], ME);
+  expect(got.map((x) => [x.id, x.where, !!x.done])).toEqual([["slack-1.1", "dev", true], ["slack-2.1", "dev", false]]);
+});

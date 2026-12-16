@@ -352,8 +352,9 @@ export function createApp(d: AppDeps) {
         }
         if (where === "codex" || where === "all") {
           const list = codexChats();
-          parts.push(`## Codex — сам не пиши, дай ему команду \`cd <папка> && codex resume <id>\`\n\n${list.map((c) => {
-            return [`### ${c.title} (id ${c.id}, папка ${c.cwd})`, `последняя запись ${ago(c.at)}`,
+          // ponytail: Codex logs say nothing reliable about a live turn or the current folder, so the report says so instead of guessing.
+          parts.push(`## Codex — сам не пиши, дай ему команду \`cd <папка> && codex resume <id>\`. Занят ли чат, не видно: запись моложе 10 минут — считай, что он работает. Папка — последняя, что видна в журнале, пусть он проверит.\n\n${list.map((c) => {
+            return [`### ${c.title} (id ${c.id}, последняя известная папка ${c.cwd || "?"})`, `последняя запись ${ago(c.at)}`,
               `Он: ${short(c.user, 400)}`, `Чат: ${c.answer.slice(-1800)}`].join("\n");
           }).join("\n\n") || "Чатов за 3 дня нет."}`);
         }

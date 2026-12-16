@@ -9,7 +9,8 @@ export const TICKET_FIELDS = "summary,status,priority,duedate,updated";
 /** The raw neuronet_atlassian result: blocks of text, the JSON sits inside a security wrapper. */
 export function parseTickets(raw: unknown): Ticket[] {
   const text = (Array.isArray(raw) ? raw : (raw as any)?.content ?? []).map((b: any) => b?.text ?? "").join("");
-  const d = JSON.parse(text.slice(text.indexOf("{\n"), text.lastIndexOf("}") + 1));
+  // The JSON is the first line that starts with "{": Neuronet may wrap it in an untrusted-content notice and send it on one line.
+  const d = JSON.parse(text.slice(text.search(/^\{/m), text.lastIndexOf("}") + 1));
   return d.issues.map((x: any) => ({
     key: x.key, summary: x.fields.summary, status: x.fields.status?.name, statusId: x.fields.status?.id, category: x.fields.status?.statusCategory?.key,
     priority: x.fields.priority?.name, due: x.fields.duedate ?? undefined, updated: x.fields.updated,

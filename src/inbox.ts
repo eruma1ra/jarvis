@@ -28,7 +28,7 @@ function rows(raw: unknown): Row[] {
 /** A `neuronet_slack search_mentions` match: `{ ts, channel: { id, name }, user, username, permalink, thread_ts }`. No user = a bot post. */
 const neuronetRow = (m: any): Row[] => !m?.ts || !m.permalink ? [] : [{
   who: String(m.username || m.user || "?"), uid: String(m.user ?? ""), bot: !m.user || !!m.bot_id, ts: String(m.ts),
-  where: String(m.channel?.name ?? "?"), chan: String(m.channel?.id ?? ""), root: String(m.thread_ts ?? m.ts), url: String(m.permalink),
+  where: String(m.channel?.name ?? "?"), chan: String(m.channel?.id ?? ""), root: String(m.thread_ts ?? /[?&]thread_ts=([\d.]+)/.exec(m.permalink)?.[1] ?? m.ts), url: String(m.permalink),
 }];
 /** What people wrote to him, from every search at once. Bots and his own messages are not for him. A message he already
  *  answered is `done`: in a DM any later message of his answers it, in a channel one in the same thread. */

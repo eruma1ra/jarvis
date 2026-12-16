@@ -6,7 +6,7 @@ import { z } from "zod";
 import { cards as makeCards } from "./cards";
 import { AGENTS, MODELS, TOPICS, modelName, type Agent } from "./agents";
 import type { DesktopChat } from "./desktop-chats";
-import { claudeAccounts, codexChats, detached, KICK_MARK, kickCmd } from "./codex-chats";
+import { claudeAccounts, codexChats, detached, KICK_MARK, KICK_RULE, kickCmd } from "./codex-chats";
 import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
 import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
@@ -56,7 +56,7 @@ const QUIET = 3 * 3_600_000, ABANDONED = 24 * 3_600_000; // his word 11-09: a fi
 const SLEPT = 10 * 60_000; // the tick runs every 2 minutes: a gap this long means the Mac slept
 const NAP_OVER = 30 * 60_000;
 const SPARE_LOOK = 30 * 60_000; // on the spare token: how often to try the main login again
-const SPARE = "🔑 Основной вход Claude на Mac пропал. Jarvis работает на запасном токене, агенты не стоят. Не читается только Slack во Входящих. Вернуть: в терминале Mac claude auth login"; // awake this long without a gap: the sleep is over
+const SPARE = "🔑 Основной вход Claude на Mac пропал. Jarvis работает на запасном токене, агенты и Входящие работают. Вернуть: в терминале Mac claude auth login"; // awake this long without a gap: the sleep is over
 const LOOP = /^\/loop(?:@\w+)?\s+(?:stop|стоп|(\d+)\s*(m|min|м|мин|h|ч)\w*\s+([\s\S]+))$/i;
 const AWAY_ON = /^(?:away|включи away|режим away|уезжаю|я уехал|я уезжаю|за рулём|пиши в телегу)\.?$/i, AWAY_OFF = /^(?:выключи away|я вернулся|я дома|я за компом)\.?$/i;
 const TG_NOTE = "Ответ пойдёт в Telegram: коротко, без кода, секретов и персональных данных, только статусы и ссылки.";
@@ -91,7 +91,7 @@ export function createApp(d: AppDeps) {
     d.log(...a);
     if (state.loggedOut || !LOGGED_OUT.test(a.map(String).join(" "))) return;
     if (state.backup && Date.now() - state.backup.at < SPARE_LOOK / 6) return; // a run started on the main login just before the move
-    if (!state.backup && d.spare(true)) { // the main login is lost: the spare token carries the work, only Slack waits for him
+    if (!state.backup && d.spare(true)) { // the main login is lost: the spare token carries the work, Входящие too (Slack goes through Neuronet)
       state.backup = { id: 0, at: Date.now() };
       save();
       void tg.send(t.alerts, SPARE).then((m) => { if (state.backup) state.backup.id = m.message_id; save(); }, (e) => d.log("auth", String(e)));
@@ -109,7 +109,7 @@ export function createApp(d: AppDeps) {
     if (await d.signedIn(false)) { // the main login works: connectors and all
       if (b) {
         state.backup = undefined; d.spare(false);
-        if (b.id) await tg.edit(b.id, `✅ Основной вход Claude вернулся в ${clock()}. Slack во Входящих снова читается.`, []).catch((e) => d.log("auth", String(e)));
+        if (b.id) await tg.edit(b.id, `✅ Основной вход Claude вернулся в ${clock()}.`, []).catch((e) => d.log("auth", String(e)));
       }
     } else if (!was || !(state.backup && d.spare(true) && (await d.signedIn(true)))) { save(); return !was; }
     if (was) {
@@ -203,7 +203,6 @@ export function createApp(d: AppDeps) {
     return (await outside())?.filter((p) => ent.has(acc.get(p.sessionId ?? "") ?? "") === enterprise);
   }
   const KICK_EVERY = 3 * 3600_000;
-  const KICK_RULE = "Это сообщение от агента «Доводчик» владельца. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь. Перед работой с PR перечитай в памяти заметку `review-rules`: там текущие правила ревью и вливания, чат мог начаться до их обновления.";
   /** Every message the finisher sends into a chat passes here: only his idle chats, one message per chat in three hours, and the rule goes with it.
    *  Without this the same chat is poked on every run, and a busy one is interrupted. */
   async function kick(input: { to?: string; message?: string }): Promise<{ deny: string } | { input: any }> {

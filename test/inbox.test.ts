@@ -41,3 +41,11 @@ test("slackItems: neuronet_slack search_mentions results, his reply in the threa
   const ME = "U0", got = slackItems([res([m("1.1", "U1"), m("2.1", "U1"), m("3.1", undefined)]), res([m("4.1", ME, "1.1")])], ME);
   expect(got.map((x) => [x.id, x.where, !!x.done])).toEqual([["slack-1.1", "dev", true], ["slack-2.1", "dev", false]]);
 });
+
+test("slackItems: thread root falls back to the permalink when thread_ts is missing", () => {
+  const res = (messages: unknown[]) => [{ type: "text", text: JSON.stringify({ messages }) }];
+  const chan = { id: "C1", name: "dev" };
+  const got = slackItems([res([{ ts: "1.1", user: "U1", channel: chan, permalink: "https://x.slack.com/archives/C1/p11" }]),
+    res([{ ts: "4.1", user: "U0", channel: chan, permalink: "https://x.slack.com/archives/C1/p41?thread_ts=1.1&cid=C1" }])], "U0");
+  expect(got.map((x) => !!x.done)).toEqual([true]);
+});

@@ -26,7 +26,7 @@ export function codexTail(raw: string) {
       else if (o.type === "response_item" && p.type === "message") {
         const t = text(p);
         if (p.role === "assistant" && t) out.answer = t;
-        else if (p.role === "user" && t && !INJECTED.test(t)) out.user = t;
+        else if (p.role === "user" && t && !INJECTED.test(t) && !t.endsWith(KICK_RULE)) out.user = t;
       }
     } catch {}
   }
@@ -57,6 +57,8 @@ export function claudeAccounts(app = join(homedir(), "Library/Application Suppor
 
 /** A marker in the command line of every `codex exec resume` the finisher starts: /off finds them by it, even after a Jarvis restart.
  *  Codex ignores an unknown config key. --skip-git-repo-check: his chat may live in a folder that is not a git repo. */
+/** Appended to every message the finisher sends; a Codex chat stores it as a user line, which is not his word. */
+export const KICK_RULE = "Это сообщение от агента «Доводчик» владельца. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь. Перед работой с PR перечитай в памяти заметку `review-rules`: там текущие правила ревью и вливания, чат мог начаться до их обновления.";
 export const KICK_MARK = "jarvis_kick=true";
 export const kickCmd = (id: string, prompt: string, policy: CodexPolicy = {}) => ["codex", "exec", "resume", "--skip-git-repo-check", "-c", KICK_MARK, ...policyArgs(policy), id, prompt];
 

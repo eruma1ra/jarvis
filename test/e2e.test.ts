@@ -1480,6 +1480,7 @@ test("a lost main login moves to the spare token: agents keep working, one note,
   expect(h.state.loggedOut).toBeUndefined();
   expect(h.tg.sent(topics.alerts).length).toBe(1);
   expect(h.tg.sent(topics.alerts)[0]).toContain("claude auth login");
+  expect(h.tg.sent(topics.alerts)[0]).not.toContain("Slack"); // Slack goes through Neuronet, not the Claude login
   await h.app.onUpdate(h.tg.text("работаешь?", topic(topics.pr)));
   await h.settle();
   expect(h.q.started.length).toBe(1);

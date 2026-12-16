@@ -2,13 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeAccounts, codexChats, codexTail, KICK_MARK, kickCmd, policyArgs } from "../src/codex-chats";
+import { claudeAccounts, codexChats, codexTail, KICK_MARK, KICK_RULE, kickCmd, policyArgs } from "../src/codex-chats";
 
 const msg = (role: string, t: string) => JSON.stringify({ type: "response_item", payload: { type: "message", role, content: [{ type: "input_text", text: t }] } });
 
 test("codexTail: skips injected context, keeps his last words and the last answer", () => {
   const raw = [JSON.stringify({ type: "session_meta", payload: { id: "x1", cwd: "/a/proj" } }), msg("user", "# AGENTS.md instructions"), msg("user", "<environment_context>"), msg("user", "сделай"), msg("assistant", "готово")].join("\n");
   expect(codexTail(raw)).toEqual({ id: "x1", cwd: "/a/proj", user: "сделай", answer: "готово", busy: false, policy: {}, subagent: false });
+});
+
+test("codexTail: a finisher resume prompt is not his word", () => {
+  expect(codexTail([msg("user", "не трогай main"), msg("user", `доведи PR\n\n${KICK_RULE}`)].join("\n")).user).toBe("не трогай main");
 });
 
 test("codexTail: his message that starts with < is his; only known blocks are dropped", () => {

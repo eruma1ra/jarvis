@@ -694,7 +694,7 @@ export function createApp(d: AppDeps) {
   }
 
   async function onCommand(cmd: string, thread?: number, arg?: string) {
-    if (cmd === "off") { stopping = true; stopShifts(); return void run(() => off(switchDeps(thread)).finally(() => { stopping = false; })); }
+    if (cmd === "off") { stopping = true; const crewStop = stopShifts(); if (crewStop.startsWith("Не смог")) void tg.send(thread, crewStop); return void run(() => off(switchDeps(thread)).finally(() => { stopping = false; })); }
     if (cmd === "on") return void run(() => on(switchDeps(thread)));
     if (cmd === "status") { const p = await panel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "prs") { const b = await listBoard().catch(() => null); boardHeld = 0; return void (await (b ? bring("board", t.pr, thread, b) : tg.send(thread, "Paperclip не отвечает."))); }

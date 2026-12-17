@@ -1,30 +1,30 @@
 // Бригада pult: its own topic «Бригада», /crew commands, buttons and the schedule. The crew lives in ~/.local/share/crew, runs in T3.
-// Day (08–21): one quiet background task an hour that keeps off his live branches. Night (22:00): everything. Digests at 8:00 and 21:00.
+// One mode: «работает» or «пауза». While on, the crew keeps working next to his Claude chats (it skips what they touch); a keep-alive
+// on every schedule tick (15 min) restarts it after a T3 restart or a run that halted. Digests at 8:00 and 21:00.
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 type Sh = (cmd: string[]) => Promise<{ code: number; out: string }>;
 type Row = { label: string; data: string; style?: string }[];
-type Mode = "night" | "day";
-export type CrewState = { crewShift?: string; crewDay?: string; crewMorning?: string; crewEvening?: string; crewDigestAt?: number };
+export type CrewState = { crewDay?: string; crewMorning?: string; crewEvening?: string; crewDigestAt?: number };
 const home = () => process.env.HOME ?? "";
 const cliPath = () => `${home()}/.local/share/crew/src/cli.ts`;
 const crewDir = () => process.env.CREW_CONFIG_DIR ?? `${home()}/.config/crew`; // tests point it at a temp dir
 const onFile = () => `${crewDir()}/on`; // the crew's own switch: no file = paused (crew config.ts reads the same file)
-export const SHIFT_HOUR = 22, DAY_FROM = 8, EVENING = 21;
+export const DAY_FROM = 8, EVENING = 21;
 export const CREW = /^\/crew(?:@\w+)?(?:\s+(\w+))?(?:\s+([\s\S]+))?$/i;
 
 export const crewOn = () => existsSync(onFile());
 
 export const crewRows = (): Row[] => [
-  [{ label: "🌙 Ночь сейчас", data: "k:start", style: "success" }, { label: "🧪 Сухой прогон", data: "k:dry" }, { label: "⏹ Стоп", data: "k:stop" }],
+  [{ label: `${crewOn() ? "✅ " : ""}▶️ Работает`, data: "k:on", style: "success" }, { label: `${crewOn() ? "" : "✅ "}⏸ Пауза`, data: "k:off" }],
   [{ label: "📊 Статус", data: "k:status" }, { label: "🗑 Корзина", data: "k:bucket" }, { label: "📥 Тебе", data: "k:foryou" }],
-  [crewOn() ? { label: "⏸ Пауза", data: "k:off" } : { label: "⏯ Включить", data: "k:on", style: "primary" }],
 ];
 
 /** The bottom keyboard of the «Бригада» topic. Any other text written there is a task for the queue. */
-export const CREW_KEYS = [["🌙 Ночь сейчас", "⏹ Стоп"], ["📊 Статус", "🗑 Корзина", "📥 Тебе"], ["⏸ Пауза", "⏯ Включить"]];
-const WORDS: Record<string, string> = { "🌙 ночь сейчас": "start", "⏹ стоп": "stop", "📊 статус": "status", "🗑 корзина": "bucket", "📥 тебе": "foryou", "⏸ пауза": "off", "⏯ включить": "on" };
+export const CREW_KEYS = [["▶️ Работает", "⏸ Пауза"], ["📊 Статус", "🗑 Корзина", "📥 Тебе"]];
+const WORDS: Record<string, string> = { "▶️ работает": "on", "⏸ пауза": "off", "📊 статус": "status", "🗑 корзина": "bucket", "📥 тебе": "foryou",
+  "🌙 ночь сейчас": "on", "⏯ включить": "on", "⏹ стоп": "off" }; // old keys stay on a phone until the keyboard is resent
 /** What a message in the «Бригада» topic means: a key press or /crew command, else a new task. */
 export function crewWord(text: string): [string, string] {
   const t = text.trim(), cmd = CREW.exec(t);
@@ -34,7 +34,7 @@ export function crewWord(text: string): [string, string] {
 }
 
 /** Actions that start work: refused while Jarvis is off (/off). */
-export const STARTS = new Set(["start", "dry", "on"]);
+export const STARTS = new Set(["on", "start"]);
 
 export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
   try { return await act(sh, what, arg); } catch (e) { return `Бригада недоступна: ${String(e).slice(0, 300)}`; }
@@ -46,19 +46,18 @@ async function act(sh: Sh, what: string, arg: string): Promise<string> {
   const cli = (...a: string[]) => must(["bun", cliPath(), ...a]);
   switch (what) {
     case "on":
+    case "start": {
       mkdirSync(dirname(onFile()), { recursive: true });
       writeFileSync(onFile(), new Date().toISOString());
-      return `⏯ Бригада работает: днём с ${DAY_FROM}:00 раз в час одна фоновая задача, в ${SHIFT_HOUR}:00 ночь. Отчёты в ${DAY_FROM}:00 и ${EVENING}:00.`;
-    case "off":
-      rmSync(onFile(), { force: true });
-      return "⏸ Бригада на паузе. Идущая смена доработает; новые не начнутся.";
-    case "start":
-    case "dry": {
-      if (what === "start" && !crewOn()) return "Бригада на паузе: сначала ⏯ Включить.";
-      const r = await startShift(sh, "night", what === "dry", arg || `night-${Date.now()}`);
-      return r.ok ? `🌙 Ночь запущена${what === "dry" ? " (сухой прогон: без пушей и PR)" : ""}. Отчёт придёт в тему «Бригада».` : `Смена не запустилась: ${r.out}`;
+      rmSync(stopFile(), { force: true }); // a run still finishing after a quick ⏸ keeps going instead of halting under the new lock
+      const r = await startShift(sh, `work-${Date.now()}`); // the crew answers «уже работает» when its loop is alive
+      return r.ok ? `▶️ Бригада работает: рядом с твоими чатами Claude, их задачи и ветки не трогает. Отчёты в ${DAY_FROM}:00 и ${EVENING}:00.`
+        : `Бригада включена, но не запустилась: ${r.out}. Попробую снова через 15 минут.`;
     }
-    case "stop": return stopShifts();
+    case "off":
+    case "stop":
+      rmSync(onFile(), { force: true });
+      return `⏸ Бригада на паузе. ${stopShifts().startsWith("Не смог") ? "Стоп не записался: идущий круг доработает." : "Остановится перед следующим ходом агента."}`;
     case "status": {
       const runs = (await must(["t3", "workflow", "list"])).split("\n").filter((l) => /crew-(run|shift)/.test(l)).slice(0, 5)
         .map((l) => `▫️ ${l.replace(/^\w{32}\s+/, "").replace(/\s{2,}/g, " · ")}`);
@@ -69,12 +68,12 @@ async function act(sh: Sh, what: string, arg: string): Promise<string> {
     case "bucket": return (await cli("bucket")) || "Корзина пуста.";
     case "foryou": return (await cli("foryou")) || "Для тебя ничего нового.";
     case "add": return arg ? await cli("add", arg) : "Напиши: /crew add <что сделать или выяснить>";
-    default: return "Кнопки внизу темы «Бригада», или /crew start|dry|stop|on|off|bucket, /crew add <задача>. Любой текст в теме «Бригада» — задача в очередь.";
+    default: return "Кнопки внизу темы «Бригада», или /crew on|off|status|bucket|foryou, /crew add <задача>. Любой текст в теме «Бригада» — задача в очередь.";
   }
 }
 
-async function startShift(sh: Sh, mode: Mode, dry: boolean, key: string) {
-  const input = { mode, ...(dry ? { dryRun: true } : {}), requestedAt: Date.now() }; // the crew refuses a second shift and honours a stop pressed after requestedAt
+async function startShift(sh: Sh, key: string) {
+  const input = { requestedAt: Date.now() }; // the crew refuses a second run and honours a stop pressed after requestedAt
   const r = await sh(["t3", "workflow", "start", "crew-shift", "--input", JSON.stringify(input), "--key", key]);
   return { ok: r.code === 0, out: r.out.slice(-300) };
 }
@@ -95,19 +94,7 @@ export function stopShifts(): string { // never throws: /off must go on even if 
 
 const clock = (tz: string, now: Date) => { const [date, time] = now.toLocaleString("sv-SE", { timeZone: tz }).split(" "); return { date: date!, hour: Number(time!.slice(0, 2)) }; };
 
-/** The night at SHIFT_HOUR in his zone, once a date, while the crew is on. The date is kept only after a confirmed start;
- *  the run key is the date, so a retry after a failed start cannot start a second shift. */
-export async function shiftSlot(sh: Sh, tz: string, state: CrewState, now = new Date()): Promise<string | undefined> {
-  if (!crewOn()) return;
-  const { date, hour } = clock(tz, now);
-  if (hour < SHIFT_HOUR || state.crewShift === date) return;
-  const r = await startShift(sh, "night", false, `shift-${date}`);
-  if (!r.ok) return; // next tick tries again
-  state.crewShift = date;
-  return `🌙 Ночная смена началась по расписанию: все дорожки сразу. Утром в ${DAY_FROM}:00 пришлю, что сделано.`;
-}
-
-/** Every schedule tick: the night, one quiet day task an hour, and the two digests. Returns the lines to post; a digest is
+/** Every schedule tick: the keep-alive and the two digests. Returns the lines to post; a digest is
  *  marked sent only by its `sent()`, called after the post went out, so a failed post is tried again on the next tick.
  *  A digest covers everything since the last digest that went out (absolute time): a late tick, a sleeping Mac, a lost
  *  post or a clock change cannot drop a result, the next digest carries it. */
@@ -115,16 +102,14 @@ export async function crewSlots(sh: Sh, tz: string, state: CrewState, now = new 
   if (!crewOn()) return [];
   const out: { text: string; sent?: () => void }[] = [];
   const { date, hour } = clock(tz, now);
-  const night = await shiftSlot(sh, tz, state, now);
-  if (night) out.push({ text: night });
-  const day = hour >= DAY_FROM && hour < SHIFT_HOUR, slot = `${date} ${hour}`;
-  if (day && state.crewDay !== slot && (await startShift(sh, "day", false, `day-${date}-${hour}`)).ok) state.crewDay = slot; // the crew skips quietly while another shift runs
+  const slot = `${date} ${hour}:${Math.floor(now.getUTCMinutes() / 15)}`; // once a quarter hour, so a fast tick cannot double-start
+  if (state.crewDay !== slot && (await startShift(sh, `work-${slot.replace(/\D+/g, "-")}`)).ok) state.crewDay = slot; // a live crew answers «уже работает»; a dead one starts again
   const at = now.getTime(), since = state.crewDigestAt ?? at - 24 * 3_600_000;
   const digest = async (head: string, mark: "crewMorning" | "crewEvening") => {
     const r = await sh(["bun", cliPath(), "digest", `@${since}`, head]); // an absolute start: a slow tick cannot open a gap
     if (r.code === 0) out.push({ text: r.out.trim(), sent: () => { state[mark] = date; state.crewDigestAt = at; } }); // the next starts at `at`, before the read: overlap, never a gap
   };
-  if (day && state.crewMorning !== date) await digest("☀️ Утро: что сделано с прошлого отчёта", "crewMorning");
-  else if (hour >= EVENING && state.crewEvening !== date) await digest(`🌆 Вечер: что сделано за день. В ${SHIFT_HOUR}:00 начнётся ночь.`, "crewEvening"); // till midnight; after it, the morning one carries the day
+  if (hour >= DAY_FROM && hour < EVENING && state.crewMorning !== date) await digest("☀️ Утро: что сделано с прошлого отчёта", "crewMorning");
+  else if (hour >= EVENING && state.crewEvening !== date) await digest("🌆 Вечер: что сделано за день", "crewEvening"); // till midnight; after it, the morning one carries the day
   return out;
 }

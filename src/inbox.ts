@@ -43,19 +43,17 @@ export function slackItems(raws: unknown[], me: string): Item[] {
 }
 export const parseSlack = (raw: unknown, me: string) => slackItems([raw], me);
 
-/** The crew's Алерты feed (local file, read by ~/.local/share/crew): every Slack mention and DM to him, bots included, with
- *  the text. Parsed here from the tools' raw answers, so no model decides what is in it. */
+/** The crew's Алерты feed (local file, read by ~/.local/share/crew src/jarvis.ts): every Slack mention and DM to him, bots
+ *  included, with the text and Slack's own bot flag; who counts as a bot beyond that is the crew's call. Parsed here from the
+ *  tools' raw answers, so no model decides what is in it. */
 export type FeedRow = { id: string; kind: "slack-mention" | "slack-dm"; who: string; bot: boolean; where: string; text: string; url: string; at: number };
-/** Slack apps that DM him as a user (the factory bot, the failure router, the security gate) carry no bot flag, so in the feed
- *  their names decide, as whole name parts only. The inbox keeps the plain flag. ponytail: a name list; users.info is_bot if it misses. */
-const BOT_NAME = /(^|[-_ ])(bot|neuronet|factory|router|gate|alerts?)([-_ ]|$)/i;
 export function feedRows(raws: { action: string; raw: unknown }[], me: string): FeedRow[] {
   const seen = new Set<string>();
   return raws.flatMap(({ action, raw }) => rows(raw).map((r) => ({ r, dm: action === "dms_list" })))
     // ponytail: the id stays slack-<ts>, shared with the inbox items and the crew's triage keys; Slack ts carries microseconds,
     // so two channels sharing one is accepted. Repeats are matched on channel and ts.
     .filter(({ r }) => r.uid !== me && !seen.has(`${r.chan}:${r.ts}`) && !!seen.add(`${r.chan}:${r.ts}`))
-    .map(({ r, dm }) => ({ id: `slack-${r.ts}`, kind: dm ? "slack-dm" : "slack-mention", who: r.who, bot: r.bot || BOT_NAME.test(r.who), where: dm ? "DM" : r.where, text: r.text ?? "", url: r.url, at: Number(r.ts) }));
+    .map(({ r, dm }) => ({ id: `slack-${r.ts}`, kind: dm ? "slack-dm" : "slack-mention", who: r.who, bot: r.bot, where: dm ? "DM" : r.where, text: r.text ?? "", url: r.url, at: Number(r.ts) }));
 }
 
 const ASKS: Record<string, string> = { mention: "упомянули", assign: "назначили" };

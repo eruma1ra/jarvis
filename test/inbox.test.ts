@@ -71,13 +71,5 @@ test("feedRows: the real dms_list shape (channel is the DM id, an app posts as a
     { channel: "D0CG", isMpim: false, user: "U0CF", username: "neuronet-ai-factory", fromSelf: false, ts: "7.1", ageSeconds: 10, text: "orders failed", permalink: "https://x.slack.com/archives/D0CG/p71" },
     { channel: "D0AB", user: "U9", username: "nikita_usov", fromSelf: false, ts: "7.2", text: "hi", permalink: "https://x.slack.com/archives/D0AB/p72" },
     { channel: "D0AB", user: "U0", username: "me", fromSelf: true, ts: "7.3", text: "mine", permalink: "https://x.slack.com/archives/D0AB/p73" }], channels: ["D0CG", "D0AB"] }) }];
-  expect(feedRows([{ action: "dms_list", raw }], "U0").map((f) => [f.id, f.kind, f.bot, f.where])).toEqual([["slack-7.1", "slack-dm", true, "DM"], ["slack-7.2", "slack-dm", false, "DM"]]);
-});
-
-test("bot names count only in the feed and only as whole name parts: people named like bots stay people", () => {
-  const res = (messages: unknown[]) => [{ type: "text", text: JSON.stringify({ messages }) }];
-  const m = (ts: string, username: string) => ({ ts, user: `U${ts}`, username, text: "t", channel: { id: "C1", name: "dev" }, permalink: `https://x.slack.com/archives/C1/p${ts}` });
-  const raw = res([m("1.1", "bill.gates"), m("2.1", "xenia.ivanova"), m("3.1", "failure router"), m("4.1", "neuronet-ai-factory")]);
-  expect(feedRows([{ action: "search_mentions", raw }], "U0").map((f) => [f.who, f.bot])).toEqual([["bill.gates", false], ["xenia.ivanova", false], ["failure router", true], ["neuronet-ai-factory", true]]);
-  expect(slackItems([raw], "U0").map((x) => x.who)).toEqual(["bill.gates", "xenia.ivanova", "failure router", "neuronet-ai-factory"]); // the inbox keeps its own rule
+  expect(feedRows([{ action: "dms_list", raw }], "U0").map((f) => [f.id, f.kind, f.bot, f.where, f.who])).toEqual([["slack-7.1", "slack-dm", false, "DM", "neuronet-ai-factory"], ["slack-7.2", "slack-dm", false, "DM", "nikita_usov"]]); // Slack's own flag only: the crew names bots
 });

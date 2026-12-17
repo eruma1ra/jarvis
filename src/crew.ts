@@ -4,13 +4,13 @@ import { dirname } from "node:path";
 
 type Sh = (cmd: string[]) => Promise<{ code: number; out: string }>;
 type Row = { label: string; data: string; style?: string }[];
-const home = process.env.HOME ?? "";
-const CLI = `${home}/.local/share/crew/src/cli.ts`;
-const ON = `${home}/.config/crew/on`; // the crew's own switch: no file = off (crew config.ts reads the same file)
+const home = () => process.env.HOME ?? "";
+const cliPath = () => `${home()}/.local/share/crew/src/cli.ts`;
+const onFile = () => `${home()}/.config/crew/on`; // the crew's own switch: no file = off (crew config.ts reads the same file)
 export const SHIFT_HOUR = 22;
 export const CREW = /^\/crew(?:@\w+)?(?:\s+(\w+))?(?:\s+([\s\S]+))?$/i;
 
-export const crewOn = () => existsSync(ON);
+export const crewOn = () => existsSync(onFile());
 
 export const crewRows = (): Row[] => [
   [{ label: "▶️ Смена", data: "k:start", style: "success" }, { label: "🧪 Сухой прогон", data: "k:dry" }, { label: "⏹ Стоп", data: "k:stop" }],
@@ -18,15 +18,18 @@ export const crewRows = (): Row[] => [
   [crewOn() ? { label: "⏸ Выключить", data: "k:off" } : { label: "⏯ Включить", data: "k:on", style: "primary" }],
 ];
 
+/** Actions that start work: refused while Jarvis is off (/off). */
+export const STARTS = new Set(["start", "dry", "on"]);
+
 export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
-  const cli = async (...a: string[]) => { const r = await sh(["bun", CLI, ...a]); return r.out.trim(); };
+  const cli = async (...a: string[]) => { const r = await sh(["bun", cliPath(), ...a]); return r.out.trim(); };
   switch (what) {
     case "on":
-      mkdirSync(dirname(ON), { recursive: true });
-      writeFileSync(ON, new Date().toISOString());
+      mkdirSync(dirname(onFile()), { recursive: true });
+      writeFileSync(onFile(), new Date().toISOString());
       return `⏯ Бригада включена: смена каждый день в ${SHIFT_HOUR}:00.`;
     case "off":
-      rmSync(ON, { force: true });
+      rmSync(onFile(), { force: true });
       return "⏸ Бригада выключена. Идущая смена доработает; новые не начнутся.";
     case "start":
     case "dry": {
@@ -34,9 +37,12 @@ export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
       const r = await sh(["t3", "workflow", "start", "crew-shift", "--input", JSON.stringify(what === "dry" ? { dryRun: true } : {}), "--key", `shift-${Date.now()}`]);
       return r.code === 0 ? `🚀 Смена запущена${what === "dry" ? " (сухой прогон: без пушей и PR)" : ""}. Отчёт придёт сюда.` : `Смена не запустилась: ${r.out.slice(-300)}`;
     }
-    case "stop": { // a cancelled T3 run keeps going inside the server: only a server restart stops it
+    case "stop": { // cancel the runs first (T3 resumes unfinished runs on boot), then restart: a cancelled run keeps going in-process
+      const live = (await sh(["t3", "workflow", "list"])).out.split("\n")
+        .filter((l) => /crew-(run|shift)/.test(l) && /\b(running|waiting|paused|queued)\b/.test(l)).map((l) => l.split(/\s+/)[0]!);
+      for (const id of live) await sh(["t3", "workflow", "cancel", id]);
       const r = await sh(["t3", "service", "restart"]);
-      return r.code === 0 ? "⏹ Смена остановлена: сервер T3 перезапущен, треды прерваны." : `Не остановилась: ${r.out.slice(-300)}`;
+      return r.code === 0 ? `⏹ Смена остановлена: отменено запусков ${live.length}, сервер T3 перезапущен.` : `Не остановилась: ${r.out.slice(-300)}`;
     }
     case "status": {
       const runs = (await sh(["t3", "workflow", "list"])).out.split("\n").filter((l) => /crew-(run|shift)/.test(l)).slice(0, 5)

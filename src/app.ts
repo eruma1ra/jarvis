@@ -19,7 +19,7 @@ import type { Fix } from "./reflect";
 import { LOGGED_OUT, LOGIN, sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
-import { CREW, crew as brigade, crewRows, shiftSlot } from "./crew";
+import { CREW, crew as brigade, crewRows, shiftSlot, STARTS } from "./crew";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string>; timeZone?: string };
@@ -833,7 +833,7 @@ export function createApp(d: AppDeps) {
       const keep = /^\p{L}/u.test(note) ? (cb.message?.reply_markup?.inline_keyboard ?? []).filter((r: any[]) => r.some((x) => x.callback_data)) : [];
       return tg.call("editMessageReplyMarkup", { chat_id: chat(), message_id: msg, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 60), url: to }], ...keep] } }).catch(() => {});
     };
-    if (ns === "k") { void toast(); return void (await tg.send(thread, await brigade(d.sh, what), crewRows())); }
+    if (ns === "k") { void toast(); return void (await tg.send(thread, isOff() && STARTS.has(what!) ? "Jarvis выключен (/off): смену не запускаю." : await brigade(d.sh, what), crewRows())); }
     if (ns === "a") {
       const hold = (ms: number) => { if (msg === state.agents?.id) { agentsHeld = Date.now() + ms; state.agents.key = ""; } };
       const list = async () => { hold(0); const p = await agentsPanel(); await tg.edit(msg, p.text, p.rows); };
@@ -1026,7 +1026,10 @@ export function createApp(d: AppDeps) {
     const sw = SWITCH.exec(m.text ?? "");
     if (sw) return onCommand(sw[1]!.toLowerCase(), where);
     const crewCmd = CREW.exec((m.text ?? "").trim());
-    if (crewCmd) return void (await tg.send(where, await brigade(d.sh, crewCmd[1]?.toLowerCase(), crewCmd[2]?.trim()), crewRows()));
+    if (crewCmd) {
+      const what = crewCmd[1]?.toLowerCase() ?? "status";
+      return void (await tg.send(where, isOff() && STARTS.has(what) ? "Jarvis выключен (/off): смену не запускаю." : await brigade(d.sh, what, crewCmd[2]?.trim()), crewRows()));
+    }
     const cmd = COMMAND.exec(m.text ?? "");
     if (cmd) return onCommand(cmd[1]!, where, cmd[2]);
     const said = (m.text ?? "").trim();

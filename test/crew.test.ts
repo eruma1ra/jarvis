@@ -80,17 +80,17 @@ test("a message in the crew topic: keys and /crew are actions, any other text is
 test("day: one quiet day shift an hour 08–21, a morning and an evening digest once each, the night at 22", async () => {
   await crew(async () => ({ code: 0, out: "" }), "on");
   const calls: string[][] = [];
-  const sh = async (c: string[]) => { calls.push(c); return { code: 0, out: c.includes("digest") ? `digest ${c.at(-2)}h` : "" }; };
+  const sh = async (c: string[]) => { calls.push(c); return { code: 0, out: c.includes("digest") ? `digest ${c.at(-2)}` : "" }; };
   const state = {};
   const at = (h: string) => new Date(`2026-12-17T${h}Z`); // Sydney is UTC+11
   const tick = async (d: Date) => { const ls = await crewSlots(sh, "Australia/Sydney", state, d); for (const l of ls) l.sent?.(); return ls.map((l) => l.text); };
   expect(await tick(at("19:30:00"))).toEqual([]); // 06:30: nothing
-  expect(await tick(at("22:15:00"))).toEqual(["digest 24.0000h"]); // 09:15 Dec 18: no digest yet, so the last day
+  expect(await tick(at("22:15:00"))).toEqual([`digest @${Date.parse("2026-12-16T22:15:00Z")}`]); // 09:15 Dec 18: no digest yet, so the last day
   expect(await tick(at("22:40:00"))).toEqual([]); // same hour: no second day shift, no second digest
   await tick(at("23:05:00")); // 10:05: the next hour's day shift
   expect(calls.filter((c) => c[0] === "t3").map((c) => c.at(-1))).toEqual(["day-2026-12-18-9", "day-2026-12-18-10"]);
   expect(JSON.parse(calls.find((c) => c[0] === "t3")![5]!).mode).toBe("day");
-  expect(await tick(new Date("2026-12-18T10:30:00Z"))).toEqual(["digest 12.2500h"]); // 21:30: everything since the morning one went out
+  expect(await tick(new Date("2026-12-18T10:30:00Z"))).toEqual([`digest @${Date.parse("2026-12-17T22:15:00Z")}`]); // 21:30: everything since the morning one
   const night = await tick(new Date("2026-12-18T11:05:00Z")); // 22:05
   expect(night[0]).toContain("Ночная смена");
   expect(calls.filter((c) => c[0] === "t3").at(-1)!.at(-1)).toBe("shift-2026-12-18");
@@ -119,7 +119,7 @@ test("an evening digest missed before 22:00 still goes out late, and the next on
   const late = await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-18T11:30:00Z")); // 22:30: Mac slept through 21:00
   expect(late.map((l) => l.text)).toContain("отчёт");
   late.find((l) => l.text === "отчёт")!.sent!();
-  expect(spans).toEqual(["13.5000"]);
+  expect(spans).toEqual([`@${Date.parse("2026-12-17T22:00:00Z")}`]);
   await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-18T21:00:00Z")); // 08:00 Dec 19
-  expect(spans.at(-1)).toBe("9.5000"); // from 22:30, not from a fixed 22:00
+  expect(spans.at(-1)).toBe(`@${Date.parse("2026-12-18T11:30:00Z")}`); // from 22:30, not from a fixed 22:00
 });

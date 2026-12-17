@@ -119,10 +119,10 @@ export async function crewSlots(sh: Sh, tz: string, state: CrewState, now = new 
   if (night) out.push({ text: night });
   const day = hour >= DAY_FROM && hour < SHIFT_HOUR, slot = `${date} ${hour}`;
   if (day && state.crewDay !== slot && (await startShift(sh, "day", false, `day-${date}-${hour}`)).ok) state.crewDay = slot; // the crew skips quietly while another shift runs
-  const at = now.getTime(), span = (at - (state.crewDigestAt ?? at - 24 * 3_600_000)) / 3_600_000;
+  const at = now.getTime(), since = state.crewDigestAt ?? at - 24 * 3_600_000;
   const digest = async (head: string, mark: "crewMorning" | "crewEvening") => {
-    const r = await sh(["bun", cliPath(), "digest", span.toFixed(4), head]);
-    if (r.code === 0) out.push({ text: r.out.trim(), sent: () => { state[mark] = date; state.crewDigestAt = at; } });
+    const r = await sh(["bun", cliPath(), "digest", `@${since}`, head]); // an absolute start: a slow tick cannot open a gap
+    if (r.code === 0) out.push({ text: r.out.trim(), sent: () => { state[mark] = date; state.crewDigestAt = at; } }); // the next starts at `at`, before the read: overlap, never a gap
   };
   if (day && state.crewMorning !== date) await digest("☀️ Утро: что сделано с прошлого отчёта", "crewMorning");
   else if (hour >= EVENING && state.crewEvening !== date) await digest(`🌆 Вечер: что сделано за день. В ${SHIFT_HOUR}:00 начнётся ночь.`, "crewEvening"); // till midnight; after it, the morning one carries the day

@@ -1029,6 +1029,7 @@ export function createApp(d: AppDeps) {
       const text = (m.text ?? "").trim();
       if (!text || m.photo || m.document) return void (await tg.send(where, "В теме «Бригада» я понимаю текст и голос: кнопку или задачу для очереди.", crewRows()));
       const [what, arg] = crewWord(text);
+      if (what !== "add" && !text.startsWith("/")) void tg.call("deleteMessage", { chat_id: chat(), message_id: m.message_id }).catch(() => {}); // a bottom-key press, not a message worth keeping
       return void (await tg.send(where, isOff() && STARTS.has(what) ? "Jarvis выключен (/off): смену не запускаю." : await brigade(d.sh, what, arg), crewRows()));
     }
     const crewCmd = CREW.exec((m.text ?? "").trim());

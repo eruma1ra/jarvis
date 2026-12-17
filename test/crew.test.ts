@@ -49,3 +49,8 @@ test("a failed scheduled start is retried on the next tick", async () => {
   expect(await shiftSlot(sh, "Australia/Sydney", state, new Date("2026-12-17T11:20:00Z"))).toContain("по расписанию");
   expect(state.crewShift).toBe("2026-12-17");
 });
+
+test("a failing crew CLI shows as unavailable, not as counts", async () => {
+  const sh = async (c: string[]) => ({ code: c[0] === "bun" ? 1 : 0, out: c[0] === "bun" ? "error: Module not found" : "" });
+  expect(await crew(sh, "status")).toContain("Бригада недоступна");
+});

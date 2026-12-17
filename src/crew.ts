@@ -23,7 +23,15 @@ export const crewRows = (): Row[] => [
 export const STARTS = new Set(["start", "dry", "on"]);
 
 export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
-  const cli = async (...a: string[]) => { const r = await sh(["bun", cliPath(), ...a]); return r.out.trim(); };
+  try { return await act(sh, what, arg); } catch (e) { return `Бригада недоступна: ${String(e).slice(0, 300)}`; }
+}
+
+async function act(sh: Sh, what: string, arg: string): Promise<string> {
+  const cli = async (...a: string[]) => {
+    const r = await sh(["bun", cliPath(), ...a]);
+    if (r.code !== 0) throw new Error(`crew CLI: ${r.out.slice(-200)}`);
+    return r.out.trim();
+  };
   switch (what) {
     case "on":
       mkdirSync(dirname(onFile()), { recursive: true });
@@ -60,8 +68,8 @@ async function startShift(sh: Sh, dry: boolean, key: string) {
 
 const stopFile = () => `${crewDir()}/stop`; // the crew checks it before every agent turn and task (crew src/alive.ts)
 /** Stop is cooperative and needs nothing else: the crew halts before its next agent turn or task once this file is newer
- *  than the run's start (the turn in flight finishes; the T3 run then ends as failed "crew stopped"). Jarvis /off needs
- *  no call at all: the crew reads Jarvis's `off` state the same way. */
+ *  than the run's start (the turn in flight finishes; the T3 run then ends as failed "crew stopped"). Jarvis /off calls it
+ *  too: the crew's own file works wherever Jarvis keeps its state (JARVIS_DIR). */
 export function stopShifts(): string {
   mkdirSync(dirname(stopFile()), { recursive: true });
   writeFileSync(stopFile(), new Date().toISOString());

@@ -452,6 +452,7 @@ async function run() {
     if (app.loggedOut()) return;
     app.papercutsOnce().catch((e) => app.log("papercuts", String(e)));
     app.sweepOnce().catch((e) => app.log("sweep", String(e)));
+    app.crewOnce().catch((e) => app.log("crew", String(e)));
     app.finishOnce().catch((e) => app.log("finish", String(e)));
     app.reflectOnce().catch((e) => app.log("reflect", String(e)));
     app.cleanOnce().catch((e) => app.log("clean", String(e)));

@@ -19,11 +19,12 @@ import type { Fix } from "./reflect";
 import { LOGGED_OUT, LOGIN, sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
+import { CREW, crew as brigade, crewRows, shiftSlot } from "./crew";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string>; timeZone?: string };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; crewShift?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -832,6 +833,7 @@ export function createApp(d: AppDeps) {
       const keep = /^\p{L}/u.test(note) ? (cb.message?.reply_markup?.inline_keyboard ?? []).filter((r: any[]) => r.some((x) => x.callback_data)) : [];
       return tg.call("editMessageReplyMarkup", { chat_id: chat(), message_id: msg, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 60), url: to }], ...keep] } }).catch(() => {});
     };
+    if (ns === "k") { void toast(); return void (await tg.send(thread, await brigade(d.sh, what), crewRows())); }
     if (ns === "a") {
       const hold = (ms: number) => { if (msg === state.agents?.id) { agentsHeld = Date.now() + ms; state.agents.key = ""; } };
       const list = async () => { hold(0); const p = await agentsPanel(); await tg.edit(msg, p.text, p.rows); };
@@ -1023,6 +1025,8 @@ export function createApp(d: AppDeps) {
     if (d.hear && d.files && (m.voice || m.video_note || m.audio)) { m = await listen(m, where); if (!m) return; }
     const sw = SWITCH.exec(m.text ?? "");
     if (sw) return onCommand(sw[1]!.toLowerCase(), where);
+    const crewCmd = CREW.exec((m.text ?? "").trim());
+    if (crewCmd) return void (await tg.send(where, await brigade(d.sh, crewCmd[1]?.toLowerCase(), crewCmd[2]?.trim()), crewRows()));
     const cmd = COMMAND.exec(m.text ?? "");
     if (cmd) return onCommand(cmd[1]!, where, cmd[2]);
     const said = (m.text ?? "").trim();
@@ -1179,6 +1183,13 @@ export function createApp(d: AppDeps) {
   }
 
   /** Twice a day a card offers the sweep, one button per section. Nothing runs until he presses. A Mac that slept through 9:00 offers it on waking. */
+  /** The crew's daily shift at its hour in his zone (crew.ts). */
+  async function crewOnce(now = new Date()) {
+    if (isOff()) return;
+    const text = await shiftSlot(d.sh, tz, state, now);
+    if (text) { save(); await tg.send(t.crew ?? t.work, text, crewRows()); }
+  }
+
   async function sweepOnce(now = new Date()) {
     const jira = jiraAgent();
     if (isOff() || !jira) return;
@@ -1278,6 +1289,6 @@ export function createApp(d: AppDeps) {
   }
 
   // neuronetOnly: the login is only the work tasks', it never holds Jarvis's own runs
-  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !neuronetOnly(cfg) && !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !neuronetOnly(cfg) && !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, crewOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

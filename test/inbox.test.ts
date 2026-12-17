@@ -59,3 +59,9 @@ test("feedRows: mentions and DMs for the crew's alerts, bots kept, his own and r
   ], "U0");
   expect(got.map((f) => [f.id, f.kind, f.bot, f.where, f.text])).toEqual([["slack-1.1", "slack-mention", false, "dev", "review pls"], ["slack-3.1", "slack-dm", true, "DM", "3 orders failed"]]);
 });
+
+test("feedRows: the detailed search format keeps the text too", () => {
+  const body = "### Result 1 of 1\nChannel: dev (ID: C1)\nFrom: P <p@x.com> (ID: U1) \nMessage_ts: 5.5\nPermalink: [link](https:\\/\\/x)\nText: \nглянь PR\n\n---\n\n";
+  const got = feedRows([{ action: "search_mentions", raw: [{ type: "text", text: JSON.stringify({ results: body }) }] }], "U0");
+  expect(got.map((f) => f.text)).toEqual(["глянь PR"]);
+});

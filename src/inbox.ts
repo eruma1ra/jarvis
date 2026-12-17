@@ -22,7 +22,8 @@ function rows(raw: unknown): Row[] {
     const ch = /^Channel: (.+?) \(ID: (\w+)\)/m.exec(b);
     if (!from || !ts || !url) return [];
     const link = url[1]!.replace(/\\\//g, "/");
-    return [{ who: from[1]!, uid: from[2]!, bot: /\[BOT\]/.test(from[3]!), ts: ts[1]!, where: ch?.[1] ?? "?", chan: ch?.[2] ?? "", root: /[?&]thread_ts=([\d.]+)/.exec(link)?.[1] ?? ts[1]!, url: link }];
+    const said = /^Text: ?([\s\S]*?)(?:\n---|$(?![\s\S]))/m.exec(b)?.[1]?.trim() ?? "";
+    return [{ who: from[1]!, uid: from[2]!, bot: /\[BOT\]/.test(from[3]!), ts: ts[1]!, where: ch?.[1] ?? "?", chan: ch?.[2] ?? "", root: /[?&]thread_ts=([\d.]+)/.exec(link)?.[1] ?? ts[1]!, url: link, text: said.slice(0, 500) }];
   });
 }
 /** A `neuronet_slack search_mentions` match: `{ ts, channel: { id, name }, user, username, permalink, thread_ts }`. No user = a bot post. */

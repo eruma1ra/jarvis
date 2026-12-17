@@ -70,10 +70,14 @@ const stopFile = () => `${crewDir()}/stop`; // the crew checks it before every a
 /** Stop is cooperative and needs nothing else: the crew halts before its next agent turn or task once this file is newer
  *  than the run's start (the turn in flight finishes; the T3 run then ends as failed "crew stopped"). Jarvis /off calls it
  *  too: the crew's own file works wherever Jarvis keeps its state (JARVIS_DIR). */
-export function stopShifts(): string {
-  mkdirSync(dirname(stopFile()), { recursive: true });
-  writeFileSync(stopFile(), new Date().toISOString());
-  return "⏹ Стоп: Бригада остановится перед следующим ходом агента (текущий ход доработает).";
+export function stopShifts(): string { // never throws: /off must go on even if the crew dir is broken
+  try {
+    mkdirSync(dirname(stopFile()), { recursive: true });
+    writeFileSync(stopFile(), new Date().toISOString());
+    return "⏹ Стоп: Бригада остановится перед следующим ходом агента (текущий ход доработает).";
+  } catch (e) {
+    return `Не смог записать стоп Бригады: ${String(e).slice(0, 200)}`;
+  }
 }
 
 /** Once a day at SHIFT_HOUR in his zone, while the crew is on. The date is kept only after a confirmed start;

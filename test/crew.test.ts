@@ -54,3 +54,12 @@ test("a failing crew CLI shows as unavailable, not as counts", async () => {
   const sh = async (c: string[]) => ({ code: c[0] === "bun" ? 1 : 0, out: c[0] === "bun" ? "error: Module not found" : "" });
   expect(await crew(sh, "status")).toContain("Бригада недоступна");
 });
+
+test("stop never throws, even when the crew dir is a file", async () => {
+  const { writeFileSync } = await import("node:fs");
+  const file = `${process.env.CREW_CONFIG_DIR}/not-a-dir`;
+  writeFileSync(file, "");
+  process.env.CREW_CONFIG_DIR = file;
+  const { stopShifts } = await import("../src/crew");
+  expect(stopShifts()).toContain("Не смог");
+});

@@ -81,19 +81,31 @@ test("day: one quiet day shift an hour 08–21, a morning and an evening digest 
   const calls: string[][] = [];
   const sh = async (c: string[]) => { calls.push(c); return { code: 0, out: c.includes("digest") ? `digest ${c.at(-2)}h` : "" }; };
   const state = {};
-  const at = (h: string) => new Date(`2026-12-17T${h}:00Z`); // Sydney is UTC+11
-  expect(await crewSlots(sh, "Australia/Sydney", state, at("19:30"))).toEqual([]); // 06:30: nothing
-  expect(await crewSlots(sh, "Australia/Sydney", state, at("22:10"))).toEqual(["digest 11h"]); // 09:10 Dec 18: morning digest since 22:00
-  expect(await crewSlots(sh, "Australia/Sydney", state, at("22:40"))).toEqual([]); // same hour: no second day shift, no second digest
-  await crewSlots(sh, "Australia/Sydney", state, at("23:05")); // 10:05: the next hour's day shift
-  const days = calls.filter((c) => c[0] === "t3").map((c) => c.at(-1));
-  expect(days).toEqual(["day-2026-12-18-9", "day-2026-12-18-10"]);
+  const at = (h: string) => new Date(`2026-12-17T${h}Z`); // Sydney is UTC+11
+  const tick = async (d: Date) => { const ls = await crewSlots(sh, "Australia/Sydney", state, d); for (const l of ls) l.sent?.(); return ls.map((l) => l.text); };
+  expect(await tick(at("19:30:00"))).toEqual([]); // 06:30: nothing
+  expect(await tick(at("22:15:00"))).toEqual(["digest 11.2500h"]); // 09:15 Dec 18: the whole night since 22:00, minutes included
+  expect(await tick(at("22:40:00"))).toEqual([]); // same hour: no second day shift, no second digest
+  await tick(at("23:05:00")); // 10:05: the next hour's day shift
+  expect(calls.filter((c) => c[0] === "t3").map((c) => c.at(-1))).toEqual(["day-2026-12-18-9", "day-2026-12-18-10"]);
   expect(JSON.parse(calls.find((c) => c[0] === "t3")![5]!).mode).toBe("day");
-  const evening = await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-18T10:15:00Z")); // 21:15
-  expect(evening).toEqual(["digest 13h"]);
-  const night = await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-18T11:05:00Z")); // 22:05
+  expect(await tick(new Date("2026-12-18T10:30:00Z"))).toEqual(["digest 13.5000h"]); // 21:30: the day since 08:00
+  const night = await tick(new Date("2026-12-18T11:05:00Z")); // 22:05
   expect(night[0]).toContain("Ночная смена");
   expect(calls.filter((c) => c[0] === "t3").at(-1)!.at(-1)).toBe("shift-2026-12-18");
   await crew(async () => ({ code: 0, out: "" }), "off");
   expect(await crewSlots(sh, "Australia/Sydney", {}, new Date("2026-12-19T00:05:00Z"))).toEqual([]); // paused: nothing at all
+});
+
+test("a digest whose post failed is offered again on the next tick", async () => {
+  await crew(async () => ({ code: 0, out: "" }), "on");
+  const sh = async (c: string[]) => ({ code: 0, out: c.includes("digest") ? "утро" : "" });
+  const state: { crewMorning?: string } = {};
+  const first = await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-17T22:15:00Z"));
+  expect(first.map((l) => l.text)).toEqual(["утро"]); // not sent: the post failed
+  const again = await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-17T22:30:00Z"));
+  expect(again.map((l) => l.text)).toEqual(["утро"]);
+  again[0]!.sent!();
+  expect(state.crewMorning).toBe("2026-12-18");
+  expect(await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-17T22:45:00Z"))).toEqual([]);
 });

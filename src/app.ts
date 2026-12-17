@@ -730,7 +730,8 @@ export function createApp(d: AppDeps) {
     if (isOff()) return void (await tg.send(thread, "Выключено. /on включает."));
     const answered = m.reply_to_message?.forum_topic_created ? undefined : m.reply_to_message; // every message in a topic "replies" to the topic itself
     if (text && !media && cards.reply(thread, text, answered?.message_id)) return;
-    if (thread && thread === t.crew && text && !media) { // the crew's own topic: keys, /crew, or a task for its queue; no Claude session behind it
+    if (thread && thread === t.crew) { // the crew's own topic: keys, /crew, or a task for its queue; no Claude session ever starts here
+      if (!text || media) return void (await tg.send(thread, "В теме «Бригада» я понимаю текст и голос: кнопку или задачу для очереди.", crewRows()));
       const [what, arg] = crewWord(text);
       return void (await tg.send(thread, isOff() && STARTS.has(what) ? "Jarvis выключен (/off): смену не запускаю." : await brigade(d.sh, what, arg), crewRows()));
     }
@@ -1193,10 +1194,10 @@ export function createApp(d: AppDeps) {
   /** The crew's schedule in his zone (crew.ts): day ticks, the night, the 8:00 and 21:00 digests, all in «Бригада». */
   async function crewOnce(now = new Date()) {
     if (isOff()) return;
-    const day = state.crewDay;
+    const before = JSON.stringify([state.crewShift, state.crewDay]);
     const lines = await crewSlots(d.sh, tz, state, now);
-    if (lines.length || state.crewDay !== day) save();
-    for (const text of lines) await tg.send(t.crew ?? t.work, text, crewRows());
+    if (JSON.stringify([state.crewShift, state.crewDay]) !== before) save(); // a started shift is kept even if a post below fails
+    for (const l of lines) { await tg.send(t.crew ?? t.work, l.text, crewRows()); if (l.sent) { l.sent(); save(); } }
   }
 
   async function sweepOnce(now = new Date()) {

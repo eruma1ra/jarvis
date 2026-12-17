@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { inboxCard, inboxHome, parseGithub, parseMail, parseSlack, slackItems } from "../src/inbox";
+import { feedRows, inboxCard, inboxHome, parseGithub, parseMail, parseSlack, slackItems } from "../src/inbox";
 test("real shapes", () => {
   const slack = [{ type: "text", text: JSON.stringify({ results: "# Search Results for: \n\n## Messages (2 results)\n### Result 1 of 2\nChannel: DM (ID: D0)\nParticipants: K (ID: U1), E (ID: U00000000)\nFrom: Kirill Zatsepin <k.z@x.com> (ID: U11111111) \nTime: 2026\nMessage_ts: 1793956718.556179\nPermalink: [link](https:\\/\\/example.enterprise.slack.com\\/archives\\/D0\\/p1793956718556179)\nText: \nсекрет\n\n---\n\n### Result 2 of 2\nChannel: DM (ID: D1)\nFrom: XP Bot (ID: U08)  [BOT]\nMessage_ts: 2.2\nPermalink: [link](https:\\/\\/x)\nText: \nбот\n" }) }];
   const items = parseSlack(slack, "U00000000");
@@ -48,4 +48,14 @@ test("slackItems: thread root falls back to the permalink when thread_ts is miss
   const got = slackItems([res([{ ts: "1.1", user: "U1", channel: chan, permalink: "https://x.slack.com/archives/C1/p11" }]),
     res([{ ts: "4.1", user: "U0", channel: chan, permalink: "https://x.slack.com/archives/C1/p41?thread_ts=1.1&cid=C1" }])], "U0");
   expect(got.map((x) => !!x.done)).toEqual([true]);
+});
+
+test("feedRows: mentions and DMs for the crew's alerts, bots kept, his own and repeats dropped, text kept", () => {
+  const res = (messages: unknown[]) => [{ type: "text", text: JSON.stringify({ messages }) }];
+  const m = (ts: string, user: string | undefined, text: string, chan = { id: "C1", name: "dev" }) => ({ ts, user, username: user ? "P" : "factory", text, channel: chan, permalink: `https://x.slack.com/archives/${chan.id}/p${ts}` });
+  const got = feedRows([
+    { action: "search_mentions", raw: res([m("1.1", "U1", "review pls"), m("2.1", "U0", "mine")]) },
+    { action: "dms_list", raw: res([m("3.1", undefined, "3 orders failed", { id: "D1", name: "" }), m("1.1", "U1", "review pls")]) },
+  ], "U0");
+  expect(got.map((f) => [f.id, f.kind, f.bot, f.where, f.text])).toEqual([["slack-1.1", "slack-mention", false, "dev", "review pls"], ["slack-3.1", "slack-dm", true, "DM", "3 orders failed"]]);
 });

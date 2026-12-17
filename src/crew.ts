@@ -13,7 +13,7 @@ export const CREW = /^\/crew(?:@\w+)?(?:\s+(\w+))?(?:\s+([\s\S]+))?$/i;
 export const crewOn = () => existsSync(ON);
 
 export const crewRows = (): Row[] => [
-  [{ label: "▶️ Смена", data: "k:start", style: "success" }, { label: "🧪 Сухой прогон", data: "k:dry" }],
+  [{ label: "▶️ Смена", data: "k:start", style: "success" }, { label: "🧪 Сухой прогон", data: "k:dry" }, { label: "⏹ Стоп", data: "k:stop" }],
   [{ label: "📊 Статус", data: "k:status" }, { label: "🗑 Корзина", data: "k:bucket" }, { label: "📥 Тебе", data: "k:foryou" }],
   [crewOn() ? { label: "⏸ Выключить", data: "k:off" } : { label: "⏯ Включить", data: "k:on", style: "primary" }],
 ];
@@ -34,6 +34,10 @@ export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
       const r = await sh(["t3", "workflow", "start", "crew-shift", "--input", JSON.stringify(what === "dry" ? { dryRun: true } : {}), "--key", `shift-${Date.now()}`]);
       return r.code === 0 ? `🚀 Смена запущена${what === "dry" ? " (сухой прогон: без пушей и PR)" : ""}. Отчёт придёт сюда.` : `Смена не запустилась: ${r.out.slice(-300)}`;
     }
+    case "stop": { // a cancelled T3 run keeps going inside the server: only a server restart stops it
+      const r = await sh(["t3", "service", "restart"]);
+      return r.code === 0 ? "⏹ Смена остановлена: сервер T3 перезапущен, треды прерваны." : `Не остановилась: ${r.out.slice(-300)}`;
+    }
     case "status": {
       const runs = (await sh(["t3", "workflow", "list"])).out.split("\n").filter((l) => /crew-(run|shift)/.test(l)).slice(0, 5)
         .map((l) => `▫️ ${l.replace(/^\w{32}\s+/, "").replace(/\s{2,}/g, " · ")}`);
@@ -44,7 +48,7 @@ export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
     case "bucket": return (await cli("bucket")) || "Корзина пуста.";
     case "foryou": return (await cli("foryou")) || "Для тебя ничего нового.";
     case "add": return arg ? await cli("add", arg) : "Напиши: /crew add <что сделать или выяснить>";
-    default: return "Команды: /crew, /crew start, /crew dry, /crew add <задача>, /crew bucket, /crew on|off";
+    default: return "Команды: /crew, /crew start, /crew dry, /crew stop, /crew add <задача>, /crew bucket, /crew on|off";
   }
 }
 

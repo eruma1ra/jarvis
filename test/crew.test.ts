@@ -23,6 +23,8 @@ test("on writes the switch and starts the crew at once; off pauses it and writes
   expect(existsSync(`${process.env.CREW_CONFIG_DIR}/on`)).toBe(false);
   expect(existsSync(`${process.env.CREW_CONFIG_DIR}/stop`)).toBe(true);
   expect(calls).toHaveLength(1);
+  await crew(sh, "on"); // a quick resume clears the stop, so a run still finishing keeps going
+  expect(existsSync(`${process.env.CREW_CONFIG_DIR}/stop`)).toBe(false);
 });
 
 test("stop only writes the stop file the crew checks; it needs no T3 call", async () => {
@@ -41,7 +43,7 @@ test("a failed keep-alive start is retried on the next tick", async () => {
   expect(state.crewDay).toBeUndefined();
   code = 0;
   await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-17T11:20:00Z"));
-  expect(state.crewDay).toBe("2026-12-17 22");
+  expect(state.crewDay).toBe("2026-12-17 22:1");
 });
 
 test("a failing crew CLI shows as unavailable, not as counts", async () => {
@@ -72,7 +74,7 @@ test("a message in the crew topic: keys and /crew are actions, any other text is
   expect(crewWord("  разберись, почему падает шард 3 ")).toEqual(["add", "разберись, почему падает шард 3"]);
 });
 
-test("one keep-alive an hour round the clock, a morning and an evening digest once each", async () => {
+test("one keep-alive a quarter hour round the clock, a morning and an evening digest once each", async () => {
   await crew(async () => ({ code: 0, out: "" }), "on");
   const calls: string[][] = [];
   const sh = async (c: string[]) => { calls.push(c); return { code: 0, out: c.includes("digest") ? `digest ${c.at(-2)}` : "" }; };
@@ -81,9 +83,9 @@ test("one keep-alive an hour round the clock, a morning and an evening digest on
   const tick = async (d: Date) => { const ls = await crewSlots(sh, "Australia/Sydney", state, d); for (const l of ls) l.sent?.(); return ls.map((l) => l.text); };
   expect(await tick(at("15:30:00"))).toEqual([]); // 02:30: keep-alive only, no digest
   expect(await tick(at("22:15:00"))).toEqual([`digest @${Date.parse("2026-12-16T22:15:00Z")}`]); // 09:15 Dec 18: no digest yet, so the last day
-  expect(await tick(at("22:40:00"))).toEqual([]); // same hour: no second keep-alive, no second digest
+  expect(await tick(at("22:20:00"))).toEqual([]); // same quarter: no second keep-alive, no second digest
   await tick(at("23:05:00")); // 10:05
-  expect(calls.filter((c) => c[0] === "t3").map((c) => c.at(-1))).toEqual(["work-2026-12-18-2", "work-2026-12-18-9", "work-2026-12-18-10"]);
+  expect(calls.filter((c) => c[0] === "t3").map((c) => c.at(-1))).toEqual(["work-2026-12-18-2-2", "work-2026-12-18-9-1", "work-2026-12-18-10-0"]);
   expect(await tick(new Date("2026-12-18T10:30:00Z"))).toEqual([`digest @${Date.parse("2026-12-17T22:15:00Z")}`]); // 21:30: everything since the morning one
   await crew(async () => ({ code: 0, out: "" }), "off");
   expect(await crewSlots(sh, "Australia/Sydney", {}, new Date("2026-12-19T00:05:00Z"))).toEqual([]); // paused: nothing at all

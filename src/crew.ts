@@ -1,6 +1,6 @@
 // Бригада pult: its own topic «Бригада», /crew commands, buttons and the schedule. The crew lives in ~/.local/share/crew, runs in T3.
-// One mode: «работает» or «пауза». While on, the crew keeps working next to his Claude chats (it skips what they touch); an hourly
-// keep-alive restarts it after a T3 restart. Digests at 8:00 and 21:00.
+// One mode: «работает» or «пауза». While on, the crew keeps working next to his Claude chats (it skips what they touch); a keep-alive
+// on every schedule tick (15 min) restarts it after a T3 restart or a run that halted. Digests at 8:00 and 21:00.
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -49,9 +49,10 @@ async function act(sh: Sh, what: string, arg: string): Promise<string> {
     case "start": {
       mkdirSync(dirname(onFile()), { recursive: true });
       writeFileSync(onFile(), new Date().toISOString());
+      rmSync(stopFile(), { force: true }); // a run still finishing after a quick ⏸ keeps going instead of halting under the new lock
       const r = await startShift(sh, `work-${Date.now()}`); // the crew answers «уже работает» when its loop is alive
       return r.ok ? `▶️ Бригада работает: рядом с твоими чатами Claude, их задачи и ветки не трогает. Отчёты в ${DAY_FROM}:00 и ${EVENING}:00.`
-        : `Бригада включена, но не запустилась: ${r.out}. Попробую снова в начале часа.`;
+        : `Бригада включена, но не запустилась: ${r.out}. Попробую снова через 15 минут.`;
     }
     case "off":
     case "stop":
@@ -93,7 +94,7 @@ export function stopShifts(): string { // never throws: /off must go on even if 
 
 const clock = (tz: string, now: Date) => { const [date, time] = now.toLocaleString("sv-SE", { timeZone: tz }).split(" "); return { date: date!, hour: Number(time!.slice(0, 2)) }; };
 
-/** Every schedule tick: the hourly keep-alive and the two digests. Returns the lines to post; a digest is
+/** Every schedule tick: the keep-alive and the two digests. Returns the lines to post; a digest is
  *  marked sent only by its `sent()`, called after the post went out, so a failed post is tried again on the next tick.
  *  A digest covers everything since the last digest that went out (absolute time): a late tick, a sleeping Mac, a lost
  *  post or a clock change cannot drop a result, the next digest carries it. */
@@ -101,8 +102,8 @@ export async function crewSlots(sh: Sh, tz: string, state: CrewState, now = new 
   if (!crewOn()) return [];
   const out: { text: string; sent?: () => void }[] = [];
   const { date, hour } = clock(tz, now);
-  const slot = `${date} ${hour}`;
-  if (state.crewDay !== slot && (await startShift(sh, `work-${date}-${hour}`)).ok) state.crewDay = slot; // a live crew answers «уже работает»; a dead one starts again
+  const slot = `${date} ${hour}:${Math.floor(now.getUTCMinutes() / 15)}`; // once a quarter hour, so a fast tick cannot double-start
+  if (state.crewDay !== slot && (await startShift(sh, `work-${slot.replace(/\D+/g, "-")}`)).ok) state.crewDay = slot; // a live crew answers «уже работает»; a dead one starts again
   const at = now.getTime(), since = state.crewDigestAt ?? at - 24 * 3_600_000;
   const digest = async (head: string, mark: "crewMorning" | "crewEvening") => {
     const r = await sh(["bun", cliPath(), "digest", `@${since}`, head]); // an absolute start: a slow tick cannot open a gap

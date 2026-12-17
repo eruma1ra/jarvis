@@ -57,18 +57,21 @@ async function startShift(sh: Sh, dry: boolean, key: string) {
   return { ok: r.code === 0, out: r.out.slice(-300) };
 }
 
-/** Cancel live crew runs (T3 resumes unfinished runs on boot), then restart T3 (a cancelled run keeps going in-process).
- *  Nothing live: nothing to do. Any failed step: say so, never "stopped". */
+const stopFile = () => `${home()}/.config/crew/stop`; // the crew checks it before every agent turn and task (crew src/alive.ts)
+const LIVE = new Set(["running", "waiting", "paused", "queued"]);
+
+/** Stop is cooperative: touching the stop file makes every crew run halt before its next agent turn or task
+ *  (the turn in flight finishes). Cancelling the T3 runs only tidies the list; the stop does not depend on it. */
 export async function stopShifts(sh: Sh): Promise<{ ok: boolean; text: string }> {
+  mkdirSync(dirname(stopFile()), { recursive: true });
+  writeFileSync(stopFile(), new Date().toISOString());
   const list = await sh(["t3", "workflow", "list"]);
-  if (list.code !== 0) return { ok: false, text: `Не остановил: список запусков T3 не прочитался (${list.out.slice(-200)})` };
-  const live = list.out.split("\n").filter((l) => /crew-(run|shift)/.test(l) && /\b(running|waiting|paused|queued)\b/.test(l)).map((l) => l.split(/\s+/)[0]!);
-  if (!live.length) return { ok: true, text: "⏹ Идущих смен нет." };
-  const failed: string[] = [];
-  for (const id of live) if ((await sh(["t3", "workflow", "cancel", id])).code !== 0) failed.push(id.slice(0, 8));
-  const r = await sh(["t3", "service", "restart"]);
-  if (failed.length || r.code !== 0) return { ok: false, text: `Остановка не полная: не отменились ${failed.join(", ") || "—"}${r.code !== 0 ? `; T3 не перезапустился: ${r.out.slice(-200)}` : ""}` };
-  return { ok: true, text: `⏹ Смена остановлена: отменено запусков ${live.length}, сервер T3 перезапущен.` };
+  const live = list.code !== 0 ? [] : list.out.split("\n").map((l) => l.trim().split(/\s{2,}/))
+    .filter(([id, status, name]) => /^\w{32}$/.test(id ?? "") && LIVE.has(status ?? "") && (name === "crew-run" || name === "crew-shift"))
+    .map(([id]) => id!);
+  let cancelled = 0;
+  for (const id of live) if ((await sh(["t3", "workflow", "cancel", id])).code === 0) cancelled++;
+  return { ok: true, text: `⏹ Стоп: Бригада остановится перед следующим ходом агента (текущий ход доработает).${live.length ? ` Запусков в T3 отменено: ${cancelled} из ${live.length}.` : ""}` };
 }
 
 /** Once a day at SHIFT_HOUR in his zone, while the crew is on. The date is kept only after a confirmed start;

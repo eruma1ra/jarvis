@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { crew, CREW, shiftSlot } from "../src/crew";
 
@@ -31,18 +31,19 @@ test("shift starts once a day at the hour, only while on", async () => {
   expect(await shiftSlot(sh, "Australia/Sydney", {}, at("2026-12-18T11:05:00Z"))).toBeUndefined();
 });
 
-test("stop cancels live crew runs before restarting T3", async () => {
+test("stop touches the stop file and cancels only live crew runs, matched by fields", async () => {
   const calls: string[][] = [];
   const list = [
     "aaaa1111aaaa1111aaaa1111aaaa1111  running    crew-shift  Смена",
-    "bbbb2222bbbb2222bbbb2222bbbb2222  completed  crew-run    done",
+    "bbbb2222bbbb2222bbbb2222bbbb2222  completed  crew-run    Fix queued jobs",
     "cccc3333cccc3333cccc3333cccc3333  paused     crew-run    stuck",
-    "dddd4444dddd4444dddd4444dddd4444  running    other       not ours",
+    "dddd4444dddd4444dddd4444dddd4444  running    other       Investigate crew-shift",
   ].join("\n");
   const sh = async (c: string[]) => { calls.push(c); return { code: 0, out: c[2] === "list" ? list : "" }; };
-  expect(await crew(sh, "stop")).toContain("отменено запусков 2");
+  expect(await crew(sh, "stop")).toContain("отменено: 2 из 2");
+  expect(existsSync(`${process.env.HOME}/.config/crew/stop`)).toBe(true);
   const t3 = calls.filter((c) => c[0] === "t3").map((c) => c.slice(1).join(" "));
-  expect(t3).toEqual(["workflow list", "workflow cancel aaaa1111aaaa1111aaaa1111aaaa1111", "workflow cancel cccc3333cccc3333cccc3333cccc3333", "service restart"]);
+  expect(t3).toEqual(["workflow list", "workflow cancel aaaa1111aaaa1111aaaa1111aaaa1111", "workflow cancel cccc3333cccc3333cccc3333cccc3333"]);
 });
 
 test("a failed scheduled start is retried on the next tick", async () => {
@@ -57,9 +58,7 @@ test("a failed scheduled start is retried on the next tick", async () => {
   expect(state.crewShift).toBe("2026-12-17");
 });
 
-test("stop never claims success after a failed cancel, and does nothing when nothing runs", async () => {
-  const idle = async (c: string[]) => ({ code: 0, out: c[2] === "list" ? "bbbb2222bbbb2222bbbb2222bbbb2222  completed  crew-run  done" : "" });
-  expect(await crew(idle, "stop")).toBe("⏹ Идущих смен нет.");
-  const bad = async (c: string[]) => ({ code: c[2] === "cancel" ? 1 : 0, out: c[2] === "list" ? "aaaa1111aaaa1111aaaa1111aaaa1111  running  crew-shift  x" : "" });
-  expect(await crew(bad, "stop")).toContain("не полная");
+test("stop holds even when T3 cannot list its runs", async () => {
+  expect(await crew(async () => ({ code: 1, out: "T3 down" }), "stop")).toContain("остановится");
+  expect(existsSync(`${process.env.HOME}/.config/crew/stop`)).toBe(true);
 });

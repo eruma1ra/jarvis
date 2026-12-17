@@ -694,7 +694,7 @@ export function createApp(d: AppDeps) {
   }
 
   async function onCommand(cmd: string, thread?: number, arg?: string) {
-    if (cmd === "off") { stopping = true; void stopShifts(d.sh).then((r) => r.text !== "⏹ Идущих смен нет." && tg.send(thread, r.text)).catch(() => {}); return void run(() => off(switchDeps(thread)).finally(() => { stopping = false; })); }
+    if (cmd === "off") { stopping = true; void stopShifts(d.sh).catch(() => {}); return void run(() => off(switchDeps(thread)).finally(() => { stopping = false; })); } // the crew also halts on state.off by itself
     if (cmd === "on") return void run(() => on(switchDeps(thread)));
     if (cmd === "status") { const p = await panel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "prs") { const b = await listBoard().catch(() => null); boardHeld = 0; return void (await (b ? bring("board", t.pr, thread, b) : tg.send(thread, "Paperclip не отвечает."))); }

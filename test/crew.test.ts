@@ -3,10 +3,10 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { crew, CREW, shiftSlot } from "../src/crew";
 
-// crew.ts resolves its switch file under HOME on every call: point HOME at a temp dir for each test, then restore it
-const realHome = process.env.HOME;
-beforeEach(() => { process.env.HOME = mkdtempSync(`${tmpdir()}/crew-home-`); });
-afterEach(() => { process.env.HOME = realHome; });
+// crew.ts resolves its switch files on every call: a fresh CREW_CONFIG_DIR per test (the preload already keeps them off the real one)
+const before = process.env.CREW_CONFIG_DIR;
+beforeEach(() => { process.env.CREW_CONFIG_DIR = mkdtempSync(`${tmpdir()}/crew-cfg-`); });
+afterEach(() => { process.env.CREW_CONFIG_DIR = before; });
 
 test("/crew parses a sub-command and free text", () => {
   expect(CREW.exec("/crew add look into the flaky shard")?.slice(1, 3)).toEqual(["add", "look into the flaky shard"]);
@@ -41,7 +41,7 @@ test("stop touches the stop file and cancels only live crew runs, matched by fie
   ].join("\n");
   const sh = async (c: string[]) => { calls.push(c); return { code: 0, out: c[2] === "list" ? list : "" }; };
   expect(await crew(sh, "stop")).toContain("отменено: 2 из 2");
-  expect(existsSync(`${process.env.HOME}/.config/crew/stop`)).toBe(true);
+  expect(existsSync(`${process.env.CREW_CONFIG_DIR}/stop`)).toBe(true);
   const t3 = calls.filter((c) => c[0] === "t3").map((c) => c.slice(1).join(" "));
   expect(t3).toEqual(["workflow list", "workflow cancel aaaa1111aaaa1111aaaa1111aaaa1111", "workflow cancel cccc3333cccc3333cccc3333cccc3333"]);
 });
@@ -60,5 +60,5 @@ test("a failed scheduled start is retried on the next tick", async () => {
 
 test("stop holds even when T3 cannot list its runs", async () => {
   expect(await crew(async () => ({ code: 1, out: "T3 down" }), "stop")).toContain("остановится");
-  expect(existsSync(`${process.env.HOME}/.config/crew/stop`)).toBe(true);
+  expect(existsSync(`${process.env.CREW_CONFIG_DIR}/stop`)).toBe(true);
 });

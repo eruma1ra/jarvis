@@ -6,7 +6,8 @@ type Sh = (cmd: string[]) => Promise<{ code: number; out: string }>;
 type Row = { label: string; data: string; style?: string }[];
 const home = () => process.env.HOME ?? "";
 const cliPath = () => `${home()}/.local/share/crew/src/cli.ts`;
-const onFile = () => `${home()}/.config/crew/on`; // the crew's own switch: no file = off (crew config.ts reads the same file)
+const crewDir = () => process.env.CREW_CONFIG_DIR ?? `${home()}/.config/crew`; // tests point it at a temp dir
+const onFile = () => `${crewDir()}/on`; // the crew's own switch: no file = off (crew config.ts reads the same file)
 export const SHIFT_HOUR = 22;
 export const CREW = /^\/crew(?:@\w+)?(?:\s+(\w+))?(?:\s+([\s\S]+))?$/i;
 
@@ -57,7 +58,7 @@ async function startShift(sh: Sh, dry: boolean, key: string) {
   return { ok: r.code === 0, out: r.out.slice(-300) };
 }
 
-const stopFile = () => `${home()}/.config/crew/stop`; // the crew checks it before every agent turn and task (crew src/alive.ts)
+const stopFile = () => `${crewDir()}/stop`; // the crew checks it before every agent turn and task (crew src/alive.ts)
 const LIVE = new Set(["running", "waiting", "paused", "queued"]);
 
 /** Stop is cooperative: touching the stop file makes every crew run halt before its next agent turn or task

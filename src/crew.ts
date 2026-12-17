@@ -27,11 +27,9 @@ export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
 }
 
 async function act(sh: Sh, what: string, arg: string): Promise<string> {
-  const cli = async (...a: string[]) => {
-    const r = await sh(["bun", cliPath(), ...a]);
-    if (r.code !== 0) throw new Error(`crew CLI: ${r.out.slice(-200)}`);
-    return r.out.trim();
-  };
+  // every outside call goes through `must`: a non-zero exit throws, and crew() turns it into "Бригада недоступна"
+  const must = async (cmd: string[]) => { const r = await sh(cmd); if (r.code !== 0) throw new Error(`${cmd[0]} ${cmd[1]}: ${r.out.slice(-200)}`); return r.out.trim(); };
+  const cli = (...a: string[]) => must(["bun", cliPath(), ...a]);
   switch (what) {
     case "on":
       mkdirSync(dirname(onFile()), { recursive: true });
@@ -48,7 +46,7 @@ async function act(sh: Sh, what: string, arg: string): Promise<string> {
     }
     case "stop": return stopShifts();
     case "status": {
-      const runs = (await sh(["t3", "workflow", "list"])).out.split("\n").filter((l) => /crew-(run|shift)/.test(l)).slice(0, 5)
+      const runs = (await must(["t3", "workflow", "list"])).split("\n").filter((l) => /crew-(run|shift)/.test(l)).slice(0, 5)
         .map((l) => `▫️ ${l.replace(/^\w{32}\s+/, "").replace(/\s{2,}/g, " · ")}`);
       const bucket = (await cli("bucket")).split("\n").filter(Boolean).length;
       const forYou = (await cli("foryou")).split("\n").filter(Boolean).length;

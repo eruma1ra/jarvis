@@ -63,3 +63,8 @@ test("stop never throws, even when the crew dir is a file", async () => {
   const { stopShifts } = await import("../src/crew");
   expect(stopShifts()).toContain("Не смог");
 });
+
+test("status says T3 is down instead of showing an empty list", async () => {
+  const sh = async (c: string[]) => ({ code: c[0] === "t3" ? 1 : 0, out: c[0] === "t3" ? "connection refused" : "" });
+  expect(await crew(sh, "status")).toContain("Бригада недоступна");
+});

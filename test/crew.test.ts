@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { crew, CREW, shiftSlot } from "../src/crew";
+import { crew, CREW, crewSlots, crewWord, shiftSlot } from "../src/crew";
 
 // crew.ts resolves its switch files on every call: a fresh CREW_CONFIG_DIR per test (the preload already keeps them off the real one)
 const before = process.env.CREW_CONFIG_DIR;
@@ -19,7 +19,7 @@ test("shift starts once a day at the hour, only while on", async () => {
   const state: { crewShift?: string } = {};
   const at = (iso: string) => new Date(iso);
   expect(await shiftSlot(sh, "Australia/Sydney", state, at("2026-12-17T11:30:00Z"))).toBeUndefined(); // off
-  expect(await crew(sh, "start")).toContain("выключена");
+  expect(await crew(sh, "start")).toContain("на паузе");
   await crew(sh, "on");
   expect(await shiftSlot(sh, "Australia/Sydney", state, at("2026-12-17T10:30:00Z"))).toBeUndefined(); // 21:30 Sydney
   expect(await shiftSlot(sh, "Australia/Sydney", state, at("2026-12-17T11:05:00Z"))).toContain("по расписанию"); // 22:05
@@ -67,4 +67,33 @@ test("stop never throws, even when the crew dir is a file", async () => {
 test("status says T3 is down instead of showing an empty list", async () => {
   const sh = async (c: string[]) => ({ code: c[0] === "t3" ? 1 : 0, out: c[0] === "t3" ? "connection refused" : "" });
   expect(await crew(sh, "status")).toContain("Бригада недоступна");
+});
+
+test("a message in the crew topic: keys and /crew are actions, any other text is a task", () => {
+  expect(crewWord("🌙 Ночь сейчас")).toEqual(["start", ""]);
+  expect(crewWord("⏸ Пауза")).toEqual(["off", ""]);
+  expect(crewWord("/crew dry")).toEqual(["dry", ""]);
+  expect(crewWord("  разберись, почему падает шард 3 ")).toEqual(["add", "разберись, почему падает шард 3"]);
+});
+
+test("day: one quiet day shift an hour 08–21, a morning and an evening digest once each, the night at 22", async () => {
+  await crew(async () => ({ code: 0, out: "" }), "on");
+  const calls: string[][] = [];
+  const sh = async (c: string[]) => { calls.push(c); return { code: 0, out: c.includes("digest") ? `digest ${c.at(-2)}h` : "" }; };
+  const state = {};
+  const at = (h: string) => new Date(`2026-12-17T${h}:00Z`); // Sydney is UTC+11
+  expect(await crewSlots(sh, "Australia/Sydney", state, at("19:30"))).toEqual([]); // 06:30: nothing
+  expect(await crewSlots(sh, "Australia/Sydney", state, at("22:10"))).toEqual(["digest 11h"]); // 09:10 Dec 18: morning digest since 22:00
+  expect(await crewSlots(sh, "Australia/Sydney", state, at("22:40"))).toEqual([]); // same hour: no second day shift, no second digest
+  await crewSlots(sh, "Australia/Sydney", state, at("23:05")); // 10:05: the next hour's day shift
+  const days = calls.filter((c) => c[0] === "t3").map((c) => c.at(-1));
+  expect(days).toEqual(["day-2026-12-18-9", "day-2026-12-18-10"]);
+  expect(JSON.parse(calls.find((c) => c[0] === "t3")![5]!).mode).toBe("day");
+  const evening = await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-18T10:15:00Z")); // 21:15
+  expect(evening).toEqual(["digest 13h"]);
+  const night = await crewSlots(sh, "Australia/Sydney", state, new Date("2026-12-18T11:05:00Z")); // 22:05
+  expect(night[0]).toContain("Ночная смена");
+  expect(calls.filter((c) => c[0] === "t3").at(-1)!.at(-1)).toBe("shift-2026-12-18");
+  await crew(async () => ({ code: 0, out: "" }), "off");
+  expect(await crewSlots(sh, "Australia/Sydney", {}, new Date("2026-12-19T00:05:00Z"))).toEqual([]); // paused: nothing at all
 });

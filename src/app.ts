@@ -19,12 +19,12 @@ import type { Fix } from "./reflect";
 import { LOGGED_OUT, LOGIN, sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
-import { CREW, crew as brigade, crewRows, shiftSlot, STARTS, stopShifts } from "./crew";
+import { CREW, crew as brigade, crewRows, crewSlots, crewWord, STARTS, stopShifts } from "./crew";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string>; timeZone?: string };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; crewShift?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; crewShift?: string; crewDay?: string; crewMorning?: string; crewEvening?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -730,6 +730,10 @@ export function createApp(d: AppDeps) {
     if (isOff()) return void (await tg.send(thread, "Выключено. /on включает."));
     const answered = m.reply_to_message?.forum_topic_created ? undefined : m.reply_to_message; // every message in a topic "replies" to the topic itself
     if (text && !media && cards.reply(thread, text, answered?.message_id)) return;
+    if (thread && thread === t.crew && text && !media) { // the crew's own topic: keys, /crew, or a task for its queue; no Claude session behind it
+      const [what, arg] = crewWord(text);
+      return void (await tg.send(thread, isOff() && STARTS.has(what) ? "Jarvis выключен (/off): смену не запускаю." : await brigade(d.sh, what, arg), crewRows()));
+    }
     if (m.heard) text = `[Голосовое, распознано машиной: имена и термины могут быть с ошибками.]\n${text}`;
     if (media) {
       const path = d.files ? await tg.file(media.file_id, d.files).catch((e) => { log("file", String(e)); return null; }) : null;
@@ -1186,11 +1190,13 @@ export function createApp(d: AppDeps) {
   }
 
   /** Twice a day a card offers the sweep, one button per section. Nothing runs until he presses. A Mac that slept through 9:00 offers it on waking. */
-  /** The crew's daily shift at its hour in his zone (crew.ts). */
+  /** The crew's schedule in his zone (crew.ts): day ticks, the night, the 8:00 and 21:00 digests, all in «Бригада». */
   async function crewOnce(now = new Date()) {
     if (isOff()) return;
-    const text = await shiftSlot(d.sh, tz, state, now);
-    if (text) { save(); await tg.send(t.work, text, crewRows()); }
+    const day = state.crewDay;
+    const lines = await crewSlots(d.sh, tz, state, now);
+    if (lines.length || state.crewDay !== day) save();
+    for (const text of lines) await tg.send(t.crew ?? t.work, text, crewRows());
   }
 
   async function sweepOnce(now = new Date()) {

@@ -1,5 +1,7 @@
 // Agents he starts by hand. Each has its own topic and brief. None starts by itself: a new ticket or the twice-a-day sweep
 // only sends him a card with a start button, see ticketsOnce and sweepOnce.
+import { CREW_KEYS } from "./crew";
+
 export type Agent = { id: string; title: string; icon: string; brief: string; go: string; why: string; keys?: Record<string, string> }; // keys: bottom button text → what it starts
 
 export const AGENTS: Agent[] = [
@@ -27,6 +29,7 @@ export const TOPICS: Record<string, { keys: string[][] | null; role: string }> =
   questions: { keys: null, role: "Вопросы: сюда агенты приходят за решением." },
   alerts: { keys: null, role: "Алерты: что надо разобрать." },
   agents: { keys: null, role: "Агенты: кто что делает, зачем и на какой модели. Здесь же выбор модели." },
+  crew: { keys: CREW_KEYS, role: "Бригада: днём с 8 до 22 раз в час берёт одну фоновую задачу и не трогает ветки и PR, где ты работаешь; в 22:00 ночь, все дорожки сразу. Отчёты в 8:00 и 21:00. Напиши сюда задачу, и она встанет в очередь." },
   cloud: { keys: null, role: "Neuronet: пиши сюда, работа идёт в облаке компании, сон Mac её не остановит. Только чтение. Итог придёт сюда." },
   factory: { keys: AGENT_KEYS, role: "AI Factory: причины сбоев и отмен после начала работы." },
   infra: { keys: AGENT_KEYS, role: "Инфра: хуки, скиллы, настройки." },

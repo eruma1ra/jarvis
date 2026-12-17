@@ -34,16 +34,10 @@ export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
     case "start":
     case "dry": {
       if (what === "start" && !crewOn()) return "Бригада выключена: сначала ⏯ Включить.";
-      const r = await sh(["t3", "workflow", "start", "crew-shift", "--input", JSON.stringify(what === "dry" ? { dryRun: true } : {}), "--key", `shift-${Date.now()}`]);
-      return r.code === 0 ? `🚀 Смена запущена${what === "dry" ? " (сухой прогон: без пушей и PR)" : ""}. Отчёт придёт сюда.` : `Смена не запустилась: ${r.out.slice(-300)}`;
+      const r = await startShift(sh, what === "dry", arg || `shift-${Date.now()}`);
+      return r.ok ? `🚀 Смена запущена${what === "dry" ? " (сухой прогон: без пушей и PR)" : ""}. Отчёт придёт сюда.` : `Смена не запустилась: ${r.out}`;
     }
-    case "stop": { // cancel the runs first (T3 resumes unfinished runs on boot), then restart: a cancelled run keeps going in-process
-      const live = (await sh(["t3", "workflow", "list"])).out.split("\n")
-        .filter((l) => /crew-(run|shift)/.test(l) && /\b(running|waiting|paused|queued)\b/.test(l)).map((l) => l.split(/\s+/)[0]!);
-      for (const id of live) await sh(["t3", "workflow", "cancel", id]);
-      const r = await sh(["t3", "service", "restart"]);
-      return r.code === 0 ? `⏹ Смена остановлена: отменено запусков ${live.length}, сервер T3 перезапущен.` : `Не остановилась: ${r.out.slice(-300)}`;
-    }
+    case "stop": return (await stopShifts(sh)).text;
     case "status": {
       const runs = (await sh(["t3", "workflow", "list"])).out.split("\n").filter((l) => /crew-(run|shift)/.test(l)).slice(0, 5)
         .map((l) => `▫️ ${l.replace(/^\w{32}\s+/, "").replace(/\s{2,}/g, " · ")}`);
@@ -58,11 +52,33 @@ export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
   }
 }
 
-/** Once a day at SHIFT_HOUR in his zone, while the crew is on. Returns the text to post, or nothing. */
+async function startShift(sh: Sh, dry: boolean, key: string) {
+  const r = await sh(["t3", "workflow", "start", "crew-shift", "--input", JSON.stringify(dry ? { dryRun: true } : {}), "--key", key]);
+  return { ok: r.code === 0, out: r.out.slice(-300) };
+}
+
+/** Cancel live crew runs (T3 resumes unfinished runs on boot), then restart T3 (a cancelled run keeps going in-process).
+ *  Nothing live: nothing to do. Any failed step: say so, never "stopped". */
+export async function stopShifts(sh: Sh): Promise<{ ok: boolean; text: string }> {
+  const list = await sh(["t3", "workflow", "list"]);
+  if (list.code !== 0) return { ok: false, text: `Не остановил: список запусков T3 не прочитался (${list.out.slice(-200)})` };
+  const live = list.out.split("\n").filter((l) => /crew-(run|shift)/.test(l) && /\b(running|waiting|paused|queued)\b/.test(l)).map((l) => l.split(/\s+/)[0]!);
+  if (!live.length) return { ok: true, text: "⏹ Идущих смен нет." };
+  const failed: string[] = [];
+  for (const id of live) if ((await sh(["t3", "workflow", "cancel", id])).code !== 0) failed.push(id.slice(0, 8));
+  const r = await sh(["t3", "service", "restart"]);
+  if (failed.length || r.code !== 0) return { ok: false, text: `Остановка не полная: не отменились ${failed.join(", ") || "—"}${r.code !== 0 ? `; T3 не перезапустился: ${r.out.slice(-200)}` : ""}` };
+  return { ok: true, text: `⏹ Смена остановлена: отменено запусков ${live.length}, сервер T3 перезапущен.` };
+}
+
+/** Once a day at SHIFT_HOUR in his zone, while the crew is on. The date is kept only after a confirmed start;
+ *  the run key is the date, so a retry after a failed start cannot start a second shift. */
 export async function shiftSlot(sh: Sh, tz: string, state: { crewShift?: string }, now = new Date()): Promise<string | undefined> {
   if (!crewOn()) return;
   const [date, hour] = now.toLocaleString("sv-SE", { timeZone: tz }).split(" ");
   if (Number(hour!.slice(0, 2)) < SHIFT_HOUR || state.crewShift === date) return;
+  const r = await startShift(sh, false, `shift-${date}`);
+  if (!r.ok) return; // next tick tries again
   state.crewShift = date;
-  return crew(sh, "start");
+  return "🚀 Смена Бригады запущена по расписанию. Отчёт придёт сюда.";
 }

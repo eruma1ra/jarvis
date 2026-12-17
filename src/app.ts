@@ -19,11 +19,12 @@ import type { Fix } from "./reflect";
 import { LOGGED_OUT, LOGIN, sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
+import { CREW, crew as brigade, crewRows, shiftSlot, STARTS, stopShifts } from "./crew";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
-export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string> };
+export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string>; timeZone?: string };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; crewShift?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -52,8 +53,8 @@ export type AppDeps = {
 
 const CODEX_MARK = "cache/jarvis-codex/out"; // the -o path in the command line of every Codex worker
 const INBOX_WAIT = 5 * 60; // seconds he has to answer a message himself before Входящие says anything
-const SWEEP = [9, 18]; // Jira sweep hours, Vladivostok
-const REFLECT = [8, 20]; // the look at the agents, Vladivostok: after the night, after the day
+const SWEEP = [9, 18]; // Jira sweep hours, owner's time zone (tz)
+const REFLECT = [8, 20]; // the look at the agents, owner's time zone (tz): after the night, after the day
 const QUIET = 3 * 3_600_000, ABANDONED = 24 * 3_600_000; // his word 11-09: a finished task goes at once, topic, record and transcript; a quiet one gets a look; a day untouched is over
 const SLEPT = 10 * 60_000; // the tick runs every 2 minutes: a gap this long means the Mac slept
 const NAP_OVER = 30 * 60_000;
@@ -74,7 +75,6 @@ const WORK_WORDS: Record<string, string> = {
 };
 const SECTION_WORDS: Record<string, Section> = { "🛟 service desk": "sd", "🗂 всё остальное": "rest" };
 const FUSES = /src\/guard\.ts|src\/sessions\.ts|bin\/gh|brief\/control\.md/;
-const clock = (at?: number) => new Date(at ?? Date.now()).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Vladivostok" });
 const PR_REF = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\/pull\/|#)(\d+)/;
 const MEDIA = ["photo", "voice", "video", "video_note", "audio", "document", "sticker"];
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
@@ -85,6 +85,8 @@ export const allowed = (cfg: Config, from?: { id: number }, chat?: { id: number 
 
 export function createApp(d: AppDeps) {
   const { cfg, state, tg, save } = d;
+  const tz = process.env.JARVIS_TZ || cfg.timeZone || "Australia/Sydney"; // owner's zone for hour slots and the clock
+  const clock = (at?: number) => new Date(at ?? Date.now()).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: tz });
   const chat = () => cfg.groupId;
   const cards = makeCards(tg, chat);
   const t = cfg.topics;
@@ -432,7 +434,7 @@ export function createApp(d: AppDeps) {
     const chats = (others ?? []).filter((p) => !own.has(p.sessionId));
     if (chats.length) { const busy = chats.filter((p) => LIVE.has(p.status ?? "")).length; out.push(`💻 Чаты Desktop: ${busy} работает, ${chats.length - busy} ждут`); }
     const l = state.limit;
-    if (l) out.push(`📊 Claude: ${l.used !== undefined ? `${Math.round(l.used * 100)}%` : l.status}${l.resetsAt ? `, сброс ${new Date(l.resetsAt * 1000).toLocaleDateString("ru-RU", { day: "numeric", month: "short", timeZone: "Asia/Vladivostok" })}` : ""}`);
+    if (l) out.push(`📊 Claude: ${l.used !== undefined ? `${Math.round(l.used * 100)}%` : l.status}${l.resetsAt ? `, сброс ${new Date(l.resetsAt * 1000).toLocaleDateString("ru-RU", { day: "numeric", month: "short", timeZone: tz })}` : ""}`);
     if (cards.count()) out.push(`❓ Ждут ответа: ${cards.count()}`);
     const live = Object.values(state.sessions).filter((x) => !x.closed).map((r) => `▫️ ${esc(r.title)}: ${esc(sessions.status(r))}`);
     if (live.length) out.push("", "<b>Сессии</b>", ...live);
@@ -692,7 +694,7 @@ export function createApp(d: AppDeps) {
   }
 
   async function onCommand(cmd: string, thread?: number, arg?: string) {
-    if (cmd === "off") { stopping = true; return void run(() => off(switchDeps(thread)).finally(() => { stopping = false; })); }
+    if (cmd === "off") { stopping = true; const crewStop = stopShifts(); if (crewStop.startsWith("Не смог")) void tg.send(thread, crewStop); return void run(() => off(switchDeps(thread)).finally(() => { stopping = false; })); }
     if (cmd === "on") return void run(() => on(switchDeps(thread)));
     if (cmd === "status") { const p = await panel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "prs") { const b = await listBoard().catch(() => null); boardHeld = 0; return void (await (b ? bring("board", t.pr, thread, b) : tg.send(thread, "Paperclip не отвечает."))); }
@@ -831,6 +833,7 @@ export function createApp(d: AppDeps) {
       const keep = /^\p{L}/u.test(note) ? (cb.message?.reply_markup?.inline_keyboard ?? []).filter((r: any[]) => r.some((x) => x.callback_data)) : [];
       return tg.call("editMessageReplyMarkup", { chat_id: chat(), message_id: msg, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 60), url: to }], ...keep] } }).catch(() => {});
     };
+    if (ns === "k") { void toast(); return void (await tg.send(thread, isOff() && STARTS.has(what!) ? "Jarvis выключен (/off): смену не запускаю." : await brigade(d.sh, what), crewRows())); }
     if (ns === "a") {
       const hold = (ms: number) => { if (msg === state.agents?.id) { agentsHeld = Date.now() + ms; state.agents.key = ""; } };
       const list = async () => { hold(0); const p = await agentsPanel(); await tg.edit(msg, p.text, p.rows); };
@@ -1022,6 +1025,11 @@ export function createApp(d: AppDeps) {
     if (d.hear && d.files && (m.voice || m.video_note || m.audio)) { m = await listen(m, where); if (!m) return; }
     const sw = SWITCH.exec(m.text ?? "");
     if (sw) return onCommand(sw[1]!.toLowerCase(), where);
+    const crewCmd = CREW.exec((m.text ?? "").trim());
+    if (crewCmd) {
+      const what = crewCmd[1]?.toLowerCase() ?? "status";
+      return void (await tg.send(where, isOff() && STARTS.has(what) ? "Jarvis выключен (/off): смену не запускаю." : await brigade(d.sh, what, crewCmd[2]?.trim()), crewRows()));
+    }
     const cmd = COMMAND.exec(m.text ?? "");
     if (cmd) return onCommand(cmd[1]!, where, cmd[2]);
     const said = (m.text ?? "").trim();
@@ -1104,7 +1112,7 @@ export function createApp(d: AppDeps) {
 
   /** Once a day: one card with what tripped agents and what grew too big. The Инфра agent starts on his press. */
   async function papercutsOnce(now = new Date()) {
-    const day = now.toLocaleDateString("sv-SE", { timeZone: "Asia/Vladivostok" });
+    const day = now.toLocaleDateString("sv-SE", { timeZone: tz });
     if (isOff() || !t.infra || state.infraDay === day) return;
     const lines = d.papercuts?.() ?? [];
     if (lines.length) await tg.send(t.infra, `🧰 Есть что разобрать:\n${lines.map((x) => `▫️ ${x}`).join("\n")}`, [[{ label: "▶️ Разобрать", data: "a:go:infra", style: "success" }]]);
@@ -1149,7 +1157,7 @@ export function createApp(d: AppDeps) {
   /** Twice a day: how the agents worked. Code builds the graph, one small model reads it, he gets a card only when there is something to change. Nothing changes until he presses. */
   async function reflectOnce(now = new Date()) {
     if (isOff() || !d.reflect || !t.infra) return;
-    const [date, hour] = now.toLocaleString("sv-SE", { timeZone: "Asia/Vladivostok" }).split(" ");
+    const [date, hour] = now.toLocaleString("sv-SE", { timeZone: tz }).split(" ");
     const h = Number(hour!.slice(0, 2)), slot = `${date} ${h >= REFLECT[1]! ? 2 : 1}`;
     if (h < REFLECT[0]! || state.reflected === slot) return;
     state.reflected = slot; // before the call: a failed look waits for the next one, it does not retry every 15 minutes
@@ -1178,10 +1186,17 @@ export function createApp(d: AppDeps) {
   }
 
   /** Twice a day a card offers the sweep, one button per section. Nothing runs until he presses. A Mac that slept through 9:00 offers it on waking. */
+  /** The crew's daily shift at its hour in his zone (crew.ts). */
+  async function crewOnce(now = new Date()) {
+    if (isOff()) return;
+    const text = await shiftSlot(d.sh, tz, state, now);
+    if (text) { save(); await tg.send(t.work, text, crewRows()); }
+  }
+
   async function sweepOnce(now = new Date()) {
     const jira = jiraAgent();
     if (isOff() || !jira) return;
-    const [date, hour] = now.toLocaleString("sv-SE", { timeZone: "Asia/Vladivostok" }).split(" ");
+    const [date, hour] = now.toLocaleString("sv-SE", { timeZone: tz }).split(" ");
     const h = Number(hour!.slice(0, 2));
     if (h < SWEEP[0]! || state.sweep === `${date} ${h >= SWEEP[1]! ? 2 : 1}`) return;
     const rows = sweepRows(state.ticketList ?? []);
@@ -1194,7 +1209,7 @@ export function createApp(d: AppDeps) {
   async function finishOnce(now = new Date()) {
     const a = AGENTS.find((x) => x.id === "finish" && t[x.id]);
     if (isOff() || !a) return;
-    const [date, hour] = now.toLocaleString("sv-SE", { timeZone: "Asia/Vladivostok" }).split(" ");
+    const [date, hour] = now.toLocaleString("sv-SE", { timeZone: tz }).split(" ");
     const h = Number(hour!.slice(0, 2)), slot = `${date} ${h >= SWEEP[1]! ? 2 : 1}`;
     if (h < SWEEP[0]! || state.nudge === slot) return;
     const list = (await outside()) ?? [], idle = list.filter((p) => p.status === "idle").length;
@@ -1277,6 +1292,6 @@ export function createApp(d: AppDeps) {
   }
 
   // neuronetOnly: the login is only the work tasks', it never holds Jarvis's own runs
-  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !neuronetOnly(cfg) && !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !neuronetOnly(cfg) && !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, crewOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

@@ -30,7 +30,7 @@ flowchart LR
 - **Guard** — `src/guard.ts` reads the full command and the script it runs; `bin/gh` sits first in `PATH` and sees the real argv. Merges, queueing, un-drafting, sending in the owner's name, Neuronet writes and browser clicks on Slack/Google/Atlassian/GitHub/Zoom all go through a card.
 - **Model proxy** — `src/neuronet.ts`. Claude runs on Jarvis's own subscription token first; on 401/403/429/5xx that login falls back to Neuronet Desktop for 10 minutes. With `neuronetOnly`, Jarvis's own runs skip the subscription and go to Neuronet at once; work tasks keep the subscription-first order. `curl 127.0.0.1:3213/stats` shows the routing.
 - **PR conveyor** — `src/conveyor.ts`, `src/github.ts`. A 2-minute tick decides each PR, the Paperclip review loop fixes it, Jarvis lands it on 🚀 when review is clean and required checks are green.
-- **Self-improvement** — `src/reflect.ts`. At 08:00 and 20:00 (Vladivostok) the code builds an *agent → tool → outcome* graph from new transcripts; Sonnet proposes brief fixes and the Jarvis chat applies them.
+- **Self-improvement** — `src/reflect.ts`. At 08:00 and 20:00 (owner's time zone) the code builds an *agent → tool → outcome* graph from new transcripts; Sonnet proposes brief fixes and the Jarvis chat applies them.
 
 ## Topics
 

@@ -19,7 +19,7 @@ import type { Fix } from "./reflect";
 import { LOGGED_OUT, LOGIN, sessions as makeSessions, type Rec, type SessionDeps } from "./sessions";
 import { off, on, post, type CronResult, type Snapshot, type SwitchDeps } from "./switch";
 import type { Tg } from "./tg";
-import { CREW, crew as brigade, crewRows, shiftSlot, STARTS, stopShifts } from "./crew";
+import { CREW, crew as brigade, crewRows, shiftSlot, STARTS } from "./crew";
 
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string>; timeZone?: string };
@@ -694,7 +694,7 @@ export function createApp(d: AppDeps) {
   }
 
   async function onCommand(cmd: string, thread?: number, arg?: string) {
-    if (cmd === "off") { stopping = true; void stopShifts(d.sh).catch(() => {}); return void run(() => off(switchDeps(thread)).finally(() => { stopping = false; })); } // the crew also halts on state.off by itself
+    if (cmd === "off") { stopping = true; return void run(() => off(switchDeps(thread)).finally(() => { stopping = false; })); }
     if (cmd === "on") return void run(() => on(switchDeps(thread)));
     if (cmd === "status") { const p = await panel(); return void (await tg.send(thread, p.text, p.rows, { html: true })); }
     if (cmd === "prs") { const b = await listBoard().catch(() => null); boardHeld = 0; return void (await (b ? bring("board", t.pr, thread, b) : tg.send(thread, "Paperclip не отвечает."))); }

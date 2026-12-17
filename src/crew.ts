@@ -38,7 +38,7 @@ export async function crew(sh: Sh, what = "status", arg = ""): Promise<string> {
       const r = await startShift(sh, what === "dry", arg || `shift-${Date.now()}`);
       return r.ok ? `🚀 Смена запущена${what === "dry" ? " (сухой прогон: без пушей и PR)" : ""}. Отчёт придёт в тему «Бригада», а если её нет — в «Работа».` : `Смена не запустилась: ${r.out}`;
     }
-    case "stop": return (await stopShifts(sh)).text;
+    case "stop": return stopShifts();
     case "status": {
       const runs = (await sh(["t3", "workflow", "list"])).out.split("\n").filter((l) => /crew-(run|shift)/.test(l)).slice(0, 5)
         .map((l) => `▫️ ${l.replace(/^\w{32}\s+/, "").replace(/\s{2,}/g, " · ")}`);
@@ -59,20 +59,13 @@ async function startShift(sh: Sh, dry: boolean, key: string) {
 }
 
 const stopFile = () => `${crewDir()}/stop`; // the crew checks it before every agent turn and task (crew src/alive.ts)
-const LIVE = new Set(["running", "waiting", "paused", "queued"]);
-
-/** Stop is cooperative: touching the stop file makes every crew run halt before its next agent turn or task
- *  (the turn in flight finishes). Cancelling the T3 runs only tidies the list; the stop does not depend on it. */
-export async function stopShifts(sh: Sh): Promise<{ ok: boolean; text: string }> {
+/** Stop is cooperative and needs nothing else: the crew halts before its next agent turn or task once this file is newer
+ *  than the run's start (the turn in flight finishes; the T3 run then ends as failed "crew stopped"). Jarvis /off needs
+ *  no call at all: the crew reads Jarvis's `off` state the same way. */
+export function stopShifts(): string {
   mkdirSync(dirname(stopFile()), { recursive: true });
   writeFileSync(stopFile(), new Date().toISOString());
-  const list = await sh(["t3", "workflow", "list"]);
-  const live = list.code !== 0 ? [] : list.out.split("\n").map((l) => l.trim().split(/\s{2,}/))
-    .filter(([id, status, name]) => /^\w{32}$/.test(id ?? "") && LIVE.has(status ?? "") && (name === "crew-run" || name === "crew-shift"))
-    .map(([id]) => id!);
-  let cancelled = 0;
-  for (const id of live) if ((await sh(["t3", "workflow", "cancel", id])).code === 0) cancelled++;
-  return { ok: true, text: `⏹ Стоп: Бригада остановится перед следующим ходом агента (текущий ход доработает).${live.length ? ` Запусков в T3 отменено: ${cancelled} из ${live.length}.` : ""}` };
+  return "⏹ Стоп: Бригада остановится перед следующим ходом агента (текущий ход доработает).";
 }
 
 /** Once a day at SHIFT_HOUR in his zone, while the crew is on. The date is kept only after a confirmed start;

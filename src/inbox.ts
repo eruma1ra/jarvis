@@ -27,11 +27,9 @@ function rows(raw: unknown): Row[] {
   });
 }
 /** A `neuronet_slack search_mentions` match: `{ ts, channel: { id, name }, user, username, permalink, thread_ts }`; a `dms_list`
- *  (withinSeconds) message has `channel` as the bare DM id. No user = a bot post. Slack apps that post as a user (the factory
- *  bot, routers, gates) carry no bot flag here, so their names decide. ponytail: a name list; users.info is_bot if it misses. */
-const BOT_NAME = /\bbot\b|-bot$|neuronet|factory|router|gate|jira|github|alert|xenia|jarvis/i;
+ *  (withinSeconds) message has `channel` as the bare DM id. No user = a bot post. */
 const neuronetRow = (m: any): Row[] => !m?.ts || !m.permalink ? [] : [{
-  who: String(m.username || m.user || "?"), uid: String(m.user ?? ""), bot: !m.user || !!m.bot_id || BOT_NAME.test(String(m.username ?? "")), ts: String(m.ts),
+  who: String(m.username || m.user || "?"), uid: String(m.user ?? ""), bot: !m.user || !!m.bot_id, ts: String(m.ts),
   where: String(m.channel?.name ?? (typeof m.channel === "string" ? "DM" : "?")), chan: String(typeof m.channel === "string" ? m.channel : m.channel?.id ?? ""), root: String(m.thread_ts ?? /[?&]thread_ts=([\d.]+)/.exec(m.permalink)?.[1] ?? m.ts), url: String(m.permalink),
   text: String(m.text ?? "").slice(0, 500),
 }];
@@ -48,11 +46,14 @@ export const parseSlack = (raw: unknown, me: string) => slackItems([raw], me);
 /** The crew's Алерты feed (local file, read by ~/.local/share/crew): every Slack mention and DM to him, bots included, with
  *  the text. Parsed here from the tools' raw answers, so no model decides what is in it. */
 export type FeedRow = { id: string; kind: "slack-mention" | "slack-dm"; who: string; bot: boolean; where: string; text: string; url: string; at: number };
+/** Slack apps that DM him as a user (the factory bot, the failure router, the security gate) carry no bot flag, so in the feed
+ *  their names decide, as whole name parts only. The inbox keeps the plain flag. ponytail: a name list; users.info is_bot if it misses. */
+const BOT_NAME = /(^|[-_ ])(bot|neuronet|factory|router|gate|alerts?)([-_ ]|$)/i;
 export function feedRows(raws: { action: string; raw: unknown }[], me: string): FeedRow[] {
   const seen = new Set<string>();
   return raws.flatMap(({ action, raw }) => rows(raw).map((r) => ({ r, dm: action === "dms_list" })))
     .filter(({ r }) => r.uid !== me && !seen.has(r.ts) && !!seen.add(r.ts))
-    .map(({ r, dm }) => ({ id: `slack-${r.ts}`, kind: dm ? "slack-dm" : "slack-mention", who: r.who, bot: r.bot, where: dm ? "DM" : r.where, text: r.text ?? "", url: r.url, at: Number(r.ts) }));
+    .map(({ r, dm }) => ({ id: `slack-${r.ts}`, kind: dm ? "slack-dm" : "slack-mention", who: r.who, bot: r.bot || BOT_NAME.test(r.who), where: dm ? "DM" : r.where, text: r.text ?? "", url: r.url, at: Number(r.ts) }));
 }
 
 const ASKS: Record<string, string> = { mention: "упомянули", assign: "назначили" };

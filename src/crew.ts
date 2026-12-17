@@ -60,7 +60,7 @@ async function act(sh: Sh, what: string, arg: string): Promise<string> {
 }
 
 async function startShift(sh: Sh, dry: boolean, key: string) {
-  const r = await sh(["t3", "workflow", "start", "crew-shift", "--input", JSON.stringify(dry ? { dryRun: true } : {}), "--key", key]);
+  const r = await sh(["t3", "workflow", "start", "crew-shift", "--input", JSON.stringify({ ...(dry ? { dryRun: true } : {}), requestedAt: Date.now() }), "--key", key]); // the crew refuses a second shift and honours a stop pressed after requestedAt
   return { ok: r.code === 0, out: r.out.slice(-300) };
 }
 

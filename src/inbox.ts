@@ -52,7 +52,9 @@ const BOT_NAME = /(^|[-_ ])(bot|neuronet|factory|router|gate|alerts?)([-_ ]|$)/i
 export function feedRows(raws: { action: string; raw: unknown }[], me: string): FeedRow[] {
   const seen = new Set<string>();
   return raws.flatMap(({ action, raw }) => rows(raw).map((r) => ({ r, dm: action === "dms_list" })))
-    .filter(({ r }) => r.uid !== me && !seen.has(r.ts) && !!seen.add(r.ts))
+    // ponytail: the id stays slack-<ts>, shared with the inbox items and the crew's triage keys; Slack ts carries microseconds,
+    // so two channels sharing one is accepted. Repeats are matched on channel and ts.
+    .filter(({ r }) => r.uid !== me && !seen.has(`${r.chan}:${r.ts}`) && !!seen.add(`${r.chan}:${r.ts}`))
     .map(({ r, dm }) => ({ id: `slack-${r.ts}`, kind: dm ? "slack-dm" : "slack-mention", who: r.who, bot: r.bot || BOT_NAME.test(r.who), where: dm ? "DM" : r.where, text: r.text ?? "", url: r.url, at: Number(r.ts) }));
 }
 

@@ -730,11 +730,6 @@ export function createApp(d: AppDeps) {
     if (isOff()) return void (await tg.send(thread, "Выключено. /on включает."));
     const answered = m.reply_to_message?.forum_topic_created ? undefined : m.reply_to_message; // every message in a topic "replies" to the topic itself
     if (text && !media && cards.reply(thread, text, answered?.message_id)) return;
-    if (thread && thread === t.crew) { // the crew's own topic: keys, /crew, or a task for its queue; no Claude session ever starts here
-      if (!text || media) return void (await tg.send(thread, "В теме «Бригада» я понимаю текст и голос: кнопку или задачу для очереди.", crewRows()));
-      const [what, arg] = crewWord(text);
-      return void (await tg.send(thread, isOff() && STARTS.has(what) ? "Jarvis выключен (/off): смену не запускаю." : await brigade(d.sh, what, arg), crewRows()));
-    }
     if (m.heard) text = `[Голосовое, распознано машиной: имена и термины могут быть с ошибками.]\n${text}`;
     if (media) {
       const path = d.files ? await tg.file(media.file_id, d.files).catch((e) => { log("file", String(e)); return null; }) : null;
@@ -1030,6 +1025,12 @@ export function createApp(d: AppDeps) {
     if (d.hear && d.files && (m.voice || m.video_note || m.audio)) { m = await listen(m, where); if (!m) return; }
     const sw = SWITCH.exec(m.text ?? "");
     if (sw) return onCommand(sw[1]!.toLowerCase(), where);
+    if (where && where === t.crew) { // the crew's own topic, before /loop, commands and route: no Claude session ever starts here
+      const text = (m.text ?? "").trim();
+      if (!text || m.photo || m.document) return void (await tg.send(where, "В теме «Бригада» я понимаю текст и голос: кнопку или задачу для очереди.", crewRows()));
+      const [what, arg] = crewWord(text);
+      return void (await tg.send(where, isOff() && STARTS.has(what) ? "Jarvis выключен (/off): смену не запускаю." : await brigade(d.sh, what, arg), crewRows()));
+    }
     const crewCmd = CREW.exec((m.text ?? "").trim());
     if (crewCmd) {
       const what = crewCmd[1]?.toLowerCase() ?? "status";

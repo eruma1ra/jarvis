@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 type Sh = (cmd: string[]) => Promise<{ code: number; out: string }>;
 type Row = { label: string; data: string; style?: string }[];
 type Mode = "night" | "day";
-export type CrewState = { crewShift?: string; crewDay?: string; crewMorning?: string; crewEvening?: string };
+export type CrewState = { crewShift?: string; crewDay?: string; crewMorning?: string; crewEvening?: string; crewDigestAt?: number };
 const home = () => process.env.HOME ?? "";
 const cliPath = () => `${home()}/.local/share/crew/src/cli.ts`;
 const crewDir = () => process.env.CREW_CONFIG_DIR ?? `${home()}/.config/crew`; // tests point it at a temp dir
@@ -29,6 +29,7 @@ const WORDS: Record<string, string> = { "🌙 ночь сейчас": "start", "
 export function crewWord(text: string): [string, string] {
   const t = text.trim(), cmd = CREW.exec(t);
   if (cmd) return [cmd[1]?.toLowerCase() ?? "status", cmd[2]?.trim() ?? ""];
+  if (t.startsWith("/")) return ["help", ""]; // another bot command here is not a task
   return WORDS[t.toLowerCase()] ? [WORDS[t.toLowerCase()]!, ""] : ["add", t];
 }
 
@@ -92,10 +93,7 @@ export function stopShifts(): string { // never throws: /off must go on even if 
   }
 }
 
-const clock = (tz: string, now: Date) => {
-  const [date, time] = now.toLocaleString("sv-SE", { timeZone: tz }).split(" ");
-  return { date: date!, hour: Number(time!.slice(0, 2)), hours: Number(time!.slice(0, 2)) + Number(time!.slice(3, 5)) / 60 + Number(time!.slice(6, 8)) / 3600 };
-};
+const clock = (tz: string, now: Date) => { const [date, time] = now.toLocaleString("sv-SE", { timeZone: tz }).split(" "); return { date: date!, hour: Number(time!.slice(0, 2)) }; };
 
 /** The night at SHIFT_HOUR in his zone, once a date, while the crew is on. The date is kept only after a confirmed start;
  *  the run key is the date, so a retry after a failed start cannot start a second shift. */
@@ -110,25 +108,23 @@ export async function shiftSlot(sh: Sh, tz: string, state: CrewState, now = new 
 }
 
 /** Every schedule tick: the night, one quiet day task an hour, and the two digests. Returns the lines to post; a digest is
- *  marked sent only by its `sent()`, called after the post went out, so a failed post is tried again on the next tick. */
+ *  marked sent only by its `sent()`, called after the post went out, so a failed post is tried again on the next tick.
+ *  A digest covers everything since the last digest that went out (absolute time): a late tick, a sleeping Mac, a lost
+ *  post or a clock change cannot drop a result, the next digest carries it. */
 export async function crewSlots(sh: Sh, tz: string, state: CrewState, now = new Date()): Promise<{ text: string; sent?: () => void }[]> {
   if (!crewOn()) return [];
   const out: { text: string; sent?: () => void }[] = [];
-  const { date, hour, hours } = clock(tz, now);
+  const { date, hour } = clock(tz, now);
   const night = await shiftSlot(sh, tz, state, now);
   if (night) out.push({ text: night });
-  if (hour < DAY_FROM || hour >= SHIFT_HOUR) return out;
-  const slot = `${date} ${hour}`;
-  if (state.crewDay !== slot && (await startShift(sh, "day", false, `day-${date}-${hour}`)).ok) state.crewDay = slot; // the crew skips quietly while another shift runs
-  // the window runs from the exact 22:00 / 08:00 in his zone, minutes and seconds included, however late the tick or the wake
-  const digest = async (span: number, head: string) => { const r = await sh(["bun", cliPath(), "digest", span.toFixed(4), head]); return r.code === 0 ? r.out.trim() : undefined; };
-  if (state.crewMorning !== date) {
-    const text = await digest(hours + 24 - SHIFT_HOUR, "☀️ Утро: что сделала ночь");
-    if (text) out.push({ text, sent: () => { state.crewMorning = date; } });
-  }
-  if (hour >= EVENING && state.crewEvening !== date) {
-    const text = await digest(hours - DAY_FROM, `🌆 Вечер: что сделал день. В ${SHIFT_HOUR}:00 начнётся ночь.`);
-    if (text) out.push({ text, sent: () => { state.crewEvening = date; } });
-  }
+  const day = hour >= DAY_FROM && hour < SHIFT_HOUR, slot = `${date} ${hour}`;
+  if (day && state.crewDay !== slot && (await startShift(sh, "day", false, `day-${date}-${hour}`)).ok) state.crewDay = slot; // the crew skips quietly while another shift runs
+  const at = now.getTime(), span = (at - (state.crewDigestAt ?? at - 24 * 3_600_000)) / 3_600_000;
+  const digest = async (head: string, mark: "crewMorning" | "crewEvening") => {
+    const r = await sh(["bun", cliPath(), "digest", span.toFixed(4), head]);
+    if (r.code === 0) out.push({ text: r.out.trim(), sent: () => { state[mark] = date; state.crewDigestAt = at; } });
+  };
+  if (day && state.crewMorning !== date) await digest("☀️ Утро: что сделано с прошлого отчёта", "crewMorning");
+  else if (hour >= EVENING && state.crewEvening !== date) await digest(`🌆 Вечер: что сделано за день. В ${SHIFT_HOUR}:00 начнётся ночь.`, "crewEvening"); // till midnight; after it, the morning one carries the day
   return out;
 }

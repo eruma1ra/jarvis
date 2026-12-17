@@ -26,10 +26,13 @@ function rows(raw: unknown): Row[] {
     return [{ who: from[1]!, uid: from[2]!, bot: /\[BOT\]/.test(from[3]!), ts: ts[1]!, where: ch?.[1] ?? "?", chan: ch?.[2] ?? "", root: /[?&]thread_ts=([\d.]+)/.exec(link)?.[1] ?? ts[1]!, url: link, text: said.slice(0, 500) }];
   });
 }
-/** A `neuronet_slack search_mentions` match: `{ ts, channel: { id, name }, user, username, permalink, thread_ts }`. No user = a bot post. */
+/** A `neuronet_slack search_mentions` match: `{ ts, channel: { id, name }, user, username, permalink, thread_ts }`; a `dms_list`
+ *  (withinSeconds) message has `channel` as the bare DM id. No user = a bot post. Slack apps that post as a user (the factory
+ *  bot, routers, gates) carry no bot flag here, so their names decide. ponytail: a name list; users.info is_bot if it misses. */
+const BOT_NAME = /\bbot\b|-bot$|neuronet|factory|router|gate|jira|github|alert|xenia|jarvis/i;
 const neuronetRow = (m: any): Row[] => !m?.ts || !m.permalink ? [] : [{
-  who: String(m.username || m.user || "?"), uid: String(m.user ?? ""), bot: !m.user || !!m.bot_id, ts: String(m.ts),
-  where: String(m.channel?.name ?? "?"), chan: String(m.channel?.id ?? ""), root: String(m.thread_ts ?? /[?&]thread_ts=([\d.]+)/.exec(m.permalink)?.[1] ?? m.ts), url: String(m.permalink),
+  who: String(m.username || m.user || "?"), uid: String(m.user ?? ""), bot: !m.user || !!m.bot_id || BOT_NAME.test(String(m.username ?? "")), ts: String(m.ts),
+  where: String(m.channel?.name ?? (typeof m.channel === "string" ? "DM" : "?")), chan: String(typeof m.channel === "string" ? m.channel : m.channel?.id ?? ""), root: String(m.thread_ts ?? /[?&]thread_ts=([\d.]+)/.exec(m.permalink)?.[1] ?? m.ts), url: String(m.permalink),
   text: String(m.text ?? "").slice(0, 500),
 }];
 /** What people wrote to him, from every search at once. Bots and his own messages are not for him. A message he already

@@ -65,3 +65,11 @@ test("feedRows: the detailed search format keeps the text too", () => {
   const got = feedRows([{ action: "search_mentions", raw: [{ type: "text", text: JSON.stringify({ results: body }) }] }], "U0");
   expect(got.map((f) => f.text)).toEqual(["глянь PR"]);
 });
+
+test("feedRows: the real dms_list shape (channel is the DM id, an app posts as a user)", () => {
+  const raw = [{ type: "text", text: JSON.stringify({ messages: [
+    { channel: "D0CG", isMpim: false, user: "U0CF", username: "neuronet-ai-factory", fromSelf: false, ts: "7.1", ageSeconds: 10, text: "orders failed", permalink: "https://x.slack.com/archives/D0CG/p71" },
+    { channel: "D0AB", user: "U9", username: "nikita_usov", fromSelf: false, ts: "7.2", text: "hi", permalink: "https://x.slack.com/archives/D0AB/p72" },
+    { channel: "D0AB", user: "U0", username: "me", fromSelf: true, ts: "7.3", text: "mine", permalink: "https://x.slack.com/archives/D0AB/p73" }], channels: ["D0CG", "D0AB"] }) }];
+  expect(feedRows([{ action: "dms_list", raw }], "U0").map((f) => [f.id, f.kind, f.bot, f.where])).toEqual([["slack-7.1", "slack-dm", true, "DM"], ["slack-7.2", "slack-dm", false, "DM"]]);
+});

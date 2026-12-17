@@ -42,7 +42,7 @@ async function act(sh: Sh, what: string, arg: string): Promise<string> {
     case "dry": {
       if (what === "start" && !crewOn()) return "Бригада выключена: сначала ⏯ Включить.";
       const r = await startShift(sh, what === "dry", arg || `shift-${Date.now()}`);
-      return r.ok ? `🚀 Смена запущена${what === "dry" ? " (сухой прогон: без пушей и PR)" : ""}. Отчёт придёт в тему «Бригада», а если её нет — в «Работа».` : `Смена не запустилась: ${r.out}`;
+      return r.ok ? `🚀 Смена запущена${what === "dry" ? " (сухой прогон: без пушей и PR)" : ""}. Отчёт придёт в тему «Работа».` : `Смена не запустилась: ${r.out}`;
     }
     case "stop": return stopShifts();
     case "status": {
@@ -87,5 +87,5 @@ export async function shiftSlot(sh: Sh, tz: string, state: { crewShift?: string 
   const r = await startShift(sh, false, `shift-${date}`);
   if (!r.ok) return; // next tick tries again
   state.crewShift = date;
-  return "🚀 Смена Бригады запущена по расписанию. Отчёт придёт в тему «Бригада», а если её нет — в «Работа».";
+  return "🚀 Смена Бригады запущена по расписанию. Отчёт придёт в тему «Работа».";
 }

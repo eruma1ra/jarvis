@@ -1190,7 +1190,7 @@ export function createApp(d: AppDeps) {
   async function crewOnce(now = new Date()) {
     if (isOff()) return;
     const text = await shiftSlot(d.sh, tz, state, now);
-    if (text) { save(); await tg.send(t.crew ?? t.work, text, crewRows()); }
+    if (text) { save(); await tg.send(t.work, text, crewRows()); }
   }
 
   async function sweepOnce(now = new Date()) {

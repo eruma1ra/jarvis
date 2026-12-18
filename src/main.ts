@@ -226,7 +226,7 @@ export const inbox = (cfg: Config) => async (mail = true, halt = () => false) =>
     return slackItems(search, SLACK_ME); // the second search is his own messages: what he already answered is marked done
   });
   if (mail) await part("jira-feed", async () => { // the crew's Jira mentions: written to jira-feed.json, nothing goes to the inbox
-    if (existsSync(join(DIR, "jira-feed-off")) || !ME.jiraAccountId || !ME.jiraName || !ME.jiraProjects?.length) { rmSync(join(DIR, "jira-feed.json"), { force: true }); return []; }
+    if (existsSync(join(DIR, "jira-feed-off")) || !ME.jiraAccountId || !ME.jiraName || !ME.jiraProjects?.length) { for (const f of ["jira-feed.json", "jira-read.json"]) rmSync(join(DIR, f), { force: true }); return []; } // off: no feed, and on again reads it all anew
     // two short sessions: (1) find every issue of the last 3 days with a comment that tags him; (2) read the comments of at most
     // 15 issues not read at their current version, oldest first. `jira-read.json` keeps the version (updated) each issue was read
     // at, so an issue updated again is read again and whatever a poll did not reach is read on the next one.
@@ -242,12 +242,13 @@ export const inbox = (cfg: Config) => async (mail = true, halt = () => false) =>
       allowed("list-comments"), "mcp__neuronet__neuronet_atlassian", (r, a) => comments.push({ action: "list-comments", input: a, raw: r }), halt).catch((e) => log("inbox", "jira-feed: comments cut short", String(e).slice(0, 200)));
     if (halt()) return []; // /off came during the read: nothing is written after it
     const { rows, read: done } = jiraFeed(comments, issues, ME.jiraName, ME.jiraUrl ?? "", Date.now() / 1000 - 3 * 86_400);
-    for (const i of issues) if (done.has(i.key)) seen[i.key] = i.updated;
-    const live = new Set(issues.map((i) => i.key)); // an issue out of the window is forgotten, once the search was read to the end
-    write("jira-read.json", allPages ? Object.fromEntries(Object.entries(seen).filter(([k]) => live.has(k))) : seen);
     const feed = new Map(read<JiraRow[]>("jira-feed.json", []).map((f) => [f.id, f]));
     for (const f of rows) feed.set(f.id, f);
     write("jira-feed.json", [...feed.values()].sort((a, b) => a.at - b.at).slice(-400));
+    // the read versions only after the feed is saved: a failed write leaves the issues due for the next poll
+    for (const i of issues) if (done.has(i.key)) seen[i.key] = i.updated;
+    const live = new Set(issues.map((i) => i.key)); // an issue out of the window is forgotten, once the search was read to the end
+    write("jira-read.json", allPages ? Object.fromEntries(Object.entries(seen).filter(([k]) => live.has(k))) : seen);
     return [];
   });
   if (mail) await part("mail", async () => { // the door from Slack: he can write to this Mac through Neuronet

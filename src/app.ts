@@ -41,7 +41,7 @@ export type AppDeps = {
   said?: (sessionId: string) => string;
   desktop?: { list: () => Promise<DesktopChat[] | null>; send: (id: string, text: string) => Promise<void> }; // his Neuronet Desktop chats: open tabs
   chat?: (sessionId: string) => { user: string; answer: string; model: string; at: number; waits: string } | undefined; // the end of a chat, words only // what a chat wrote itself in the last hours
-  inbox?: (mail?: boolean) => Promise<Item[]>; jiraComments?: (keys: string[]) => Promise<Item[]>;
+  inbox?: (mail?: boolean, halt?: () => boolean) => Promise<Item[]>; jiraComments?: (keys: string[]) => Promise<Item[]>;
   booted?: string; exit?: () => void; // the commit this process runs, and how it leaves so that KeepAlive starts the new code
   tickets?: () => Promise<Ticket[]>;
   reflect?: (recs: Rec[], since: number) => Promise<Fix[]>; // twice a day: how the agents worked, and what to change
@@ -1230,7 +1230,7 @@ export function createApp(d: AppDeps) {
   /** Every 5 min: what people want from him. Only cards: nothing starts until he presses. `mail` false skips the Neuronet mail. */
   async function inboxOnce(mail = true) {
     if (isOff() || !d.inbox) return;
-    await addInbox(await d.inbox(mail));
+    await addInbox(await d.inbox(mail, isOff)); // /off pressed mid-poll: the parts not started yet are skipped
   }
 
   /** Every 15 min: the list in the Jira topic, and a card with a start button for each new ticket. Nothing starts until he presses.

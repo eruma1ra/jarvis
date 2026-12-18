@@ -53,8 +53,8 @@ const json = (raw: unknown): any => {
  *  time; `allPages`: the search reached its last page. What was not read is read on a later poll while it stays in the
  *  window. ponytail: the first 100 comments of an issue. */
 export type JiraRow = { id: string; kind: "jira-mention"; who: string; bot: boolean; where: string; title: string; text: string; url: string; at: number };
-export function jiraFeed(raws: { action: string; input: any; raw: unknown }[], name: string, jiraUrl: string, since: number) {
-  const issues = new Map<string, string>(), pages = raws.filter((x) => x.action === "search").map((r) => json(r.raw));
+export function jiraFeed(raws: { action: string; input: any; raw: unknown }[], name: string, jiraUrl: string, since: number, pending: string[] = []) {
+  const issues = new Map<string, string>(pending.map((k) => [k, ""])), pages = raws.filter((x) => x.action === "search").map((r) => json(r.raw));
   for (const pg of pages) for (const i of pg?.issues ?? []) if (i?.key) issues.set(String(i.key), String(i.fields?.summary ?? ""));
   const allPages = pages.some((pg) => pg?.isLast === true); // the search was read to its last page
   const read = new Set<string>(), rows: JiraRow[] = [];

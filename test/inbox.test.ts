@@ -86,3 +86,9 @@ test("jiraFeed: comments that tag him, by others, in the window; Atlassian's not
   expect(got.missing).toEqual(["XEN-2"]);
   expect(got.allPages).toBe(false); // the search answer has no isLast: not known to be read to the end
 });
+
+test("jiraFeed: issues left unread last time stay missing until their comments are read", () => {
+  const got = jiraFeed([{ action: "search", input: {}, raw: [{ type: "text", text: JSON.stringify({ issues: [], isLast: true }) }] }], "E", "https://j", 0, ["XEN-9"]);
+  expect(got.missing).toEqual(["XEN-9"]);
+  expect(got.allPages).toBe(true);
+});

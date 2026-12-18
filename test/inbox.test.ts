@@ -84,4 +84,5 @@ test("jiraFeed: comments that tag him, by others, in the window; Atlassian's not
   ], "Elimir Tilindis", "https://j", Date.parse("2026-12-17T00:00:00Z") / 1000);
   expect(got.rows.map((r) => [r.id, r.who, r.where, r.title, r.url])).toEqual([["jira-XEN-1-1", "Ann", "XEN-1", "Fix it", "https://j/browse/XEN-1?focusedCommentId=1"]]);
   expect(got.missing).toEqual(["XEN-2"]);
+  expect(got.allPages).toBe(false); // the search answer has no isLast: not known to be read to the end
 });

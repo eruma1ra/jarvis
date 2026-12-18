@@ -86,4 +86,5 @@ test("jiraFeed: comments that tag him, by others, in the window; Atlassian's not
   ], "Elimir Tilindis", "https://j", Date.parse("2026-12-17T00:00:00Z") / 1000);
   expect(got.rows.map((r) => [r.id, r.who, r.where, r.title, r.url])).toEqual([["jira-XEN-1-1", "Ann", "XEN-1", "Fix it", "https://j/browse/XEN-1?focusedCommentId=1"]]);
   expect(got.cursor).toBe(Date.parse("2026-12-18T10:00:00.000+0500") / 1000); // XEN-2 unread: the next poll starts from XEN-1's time
+  expect(got.done).toEqual(["XEN-1"]); // left out of the next search's minute of overlap
 });

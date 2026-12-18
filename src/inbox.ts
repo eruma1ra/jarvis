@@ -70,7 +70,9 @@ export function jiraFeed(raws: { action: string; input: any; raw: unknown }[], n
   }
   let cursor: number | undefined;
   for (const i of issues) { if (!read.has(i.key) || !(i.updated > 0)) break; cursor = i.updated; }
-  return { rows, cursor };
+  // done: the issues read within 3 minutes of the cursor (the search overlap is at most 2), left out of the next search
+  const done = cursor === undefined ? [] : issues.filter((i) => read.has(i.key) && i.updated <= cursor! && i.updated > cursor! - 180).map((i) => i.key);
+  return { rows, cursor, done };
 }
 
 /** The crew's Алерты feed (local file, read by ~/.local/share/crew src/jarvis.ts): every Slack mention and DM to him, bots

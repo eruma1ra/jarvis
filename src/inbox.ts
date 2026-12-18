@@ -9,7 +9,7 @@ const ICON: Record<Item["source"], string> = { slack: "💬", github: "🐙", ji
 const NAME: Record<Item["source"], string> = { slack: "Slack", github: "GitHub", jira: "Jira", mail: "Почта Neuronet" };
 const text = (raw: unknown) => (Array.isArray(raw) ? raw : (raw as any)?.content ?? []).map((b: any) => b?.text ?? "").join("");
 
-type Row = { who: string; uid: string; bot: boolean; ts: string; where: string; chan: string; root: string; url: string };
+type Row = { who: string; uid: string; bot: boolean; ts: string; where: string; chan: string; root: string; url: string; text?: string };
 /** A detailed Slack search result: blocks of "Channel:", "From:", "Message_ts:", "Permalink:". A reply carries its thread in the link. */
 function rows(raw: unknown): Row[] {
   const t = text(raw);
@@ -22,13 +22,16 @@ function rows(raw: unknown): Row[] {
     const ch = /^Channel: (.+?) \(ID: (\w+)\)/m.exec(b);
     if (!from || !ts || !url) return [];
     const link = url[1]!.replace(/\\\//g, "/");
-    return [{ who: from[1]!, uid: from[2]!, bot: /\[BOT\]/.test(from[3]!), ts: ts[1]!, where: ch?.[1] ?? "?", chan: ch?.[2] ?? "", root: /[?&]thread_ts=([\d.]+)/.exec(link)?.[1] ?? ts[1]!, url: link }];
+    const said = /^Text: ?([\s\S]*?)(?:\n---|$(?![\s\S]))/m.exec(b)?.[1]?.trim() ?? "";
+    return [{ who: from[1]!, uid: from[2]!, bot: /\[BOT\]/.test(from[3]!), ts: ts[1]!, where: ch?.[1] ?? "?", chan: ch?.[2] ?? "", root: /[?&]thread_ts=([\d.]+)/.exec(link)?.[1] ?? ts[1]!, url: link, text: said.slice(0, 500) }];
   });
 }
-/** A `neuronet_slack search_mentions` match: `{ ts, channel: { id, name }, user, username, permalink, thread_ts }`. No user = a bot post. */
+/** A `neuronet_slack search_mentions` match: `{ ts, channel: { id, name }, user, username, permalink, thread_ts }`; a `dms_list`
+ *  (withinSeconds) message has `channel` as the bare DM id. No user = a bot post. */
 const neuronetRow = (m: any): Row[] => !m?.ts || !m.permalink ? [] : [{
   who: String(m.username || m.user || "?"), uid: String(m.user ?? ""), bot: !m.user || !!m.bot_id, ts: String(m.ts),
-  where: String(m.channel?.name ?? "?"), chan: String(m.channel?.id ?? ""), root: String(m.thread_ts ?? /[?&]thread_ts=([\d.]+)/.exec(m.permalink)?.[1] ?? m.ts), url: String(m.permalink),
+  where: String(m.channel?.name ?? (typeof m.channel === "string" ? "DM" : "?")), chan: String(typeof m.channel === "string" ? m.channel : m.channel?.id ?? ""), root: String(m.thread_ts ?? /[?&]thread_ts=([\d.]+)/.exec(m.permalink)?.[1] ?? m.ts), url: String(m.permalink),
+  text: String(m.text ?? "").slice(0, 500),
 }];
 /** What people wrote to him, from every search at once. Bots and his own messages are not for him. A message he already
  *  answered is `done`: in a DM any later message of his answers it, in a channel one in the same thread. */
@@ -39,6 +42,19 @@ export function slackItems(raws: unknown[], me: string): Item[] {
     .map((r): Item => ({ id: `slack-${r.ts}`, source: "slack", who: r.who, where: r.where, url: r.url, at: Number(r.ts), ...(answered(r) ? { done: true } : {}) }));
 }
 export const parseSlack = (raw: unknown, me: string) => slackItems([raw], me);
+
+/** The crew's Алерты feed (local file, read by ~/.local/share/crew src/jarvis.ts): every Slack mention and DM to him, bots
+ *  included, with the text and Slack's own bot flag; who counts as a bot beyond that is the crew's call. Parsed here from the
+ *  tools' raw answers, so no model decides what is in it. */
+export type FeedRow = { id: string; kind: "slack-mention" | "slack-dm"; who: string; bot: boolean; where: string; text: string; url: string; at: number };
+export function feedRows(raws: { action: string; raw: unknown }[], me: string): FeedRow[] {
+  const seen = new Set<string>();
+  return raws.flatMap(({ action, raw }) => rows(raw).map((r) => ({ r, dm: action === "dms_list" })))
+    // ponytail: the id stays slack-<ts>, shared with the inbox items and the crew's triage keys; Slack ts carries microseconds,
+    // so two channels sharing one is accepted. Repeats are matched on channel and ts.
+    .filter(({ r }) => r.uid !== me && !seen.has(`${r.chan}:${r.ts}`) && !!seen.add(`${r.chan}:${r.ts}`))
+    .map(({ r, dm }) => ({ id: `slack-${r.ts}`, kind: dm ? "slack-dm" : "slack-mention", who: r.who, bot: r.bot, where: dm ? "DM" : r.where, text: r.text ?? "", url: r.url, at: Number(r.ts) }));
+}
 
 const ASKS: Record<string, string> = { mention: "упомянули", assign: "назначили" };
 /** `gh api notifications`, only on his own PRs: other people's PRs are not our work, review requests included. */

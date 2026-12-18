@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { feedRows, inboxCard, inboxHome, parseGithub, parseMail, parseSlack, slackItems } from "../src/inbox";
+import { feedRows, inboxCard, jiraFeed, jiraIssues, inboxHome, parseGithub, parseMail, parseSlack, slackItems } from "../src/inbox";
 test("real shapes", () => {
   const slack = [{ type: "text", text: JSON.stringify({ results: "# Search Results for: \n\n## Messages (2 results)\n### Result 1 of 2\nChannel: DM (ID: D0)\nParticipants: K (ID: U1), E (ID: U00000000)\nFrom: Kirill Zatsepin <k.z@x.com> (ID: U11111111) \nTime: 2026\nMessage_ts: 1793956718.556179\nPermalink: [link](https:\\/\\/example.enterprise.slack.com\\/archives\\/D0\\/p1793956718556179)\nText: \nсекрет\n\n---\n\n### Result 2 of 2\nChannel: DM (ID: D1)\nFrom: XP Bot (ID: U08)  [BOT]\nMessage_ts: 2.2\nPermalink: [link](https:\\/\\/x)\nText: \nбот\n" }) }];
   const items = parseSlack(slack, "U00000000");
@@ -72,4 +72,19 @@ test("feedRows: the real dms_list shape (channel is the DM id, an app posts as a
     { channel: "D0AB", user: "U9", username: "nikita_usov", fromSelf: false, ts: "7.2", text: "hi", permalink: "https://x.slack.com/archives/D0AB/p72" },
     { channel: "D0AB", user: "U0", username: "me", fromSelf: true, ts: "7.3", text: "mine", permalink: "https://x.slack.com/archives/D0AB/p73" }], channels: ["D0CG", "D0AB"] }) }];
   expect(feedRows([{ action: "dms_list", raw }], "U0").map((f) => [f.id, f.kind, f.bot, f.where, f.who])).toEqual([["slack-7.1", "slack-dm", false, "DM", "neuronet-ai-factory"], ["slack-7.2", "slack-dm", false, "DM", "nikita_usov"]]); // Slack's own flag only: the crew names bots
+});
+
+test("jiraIssues + jiraFeed: comments that tag him, by others, in the window; the notice wrapper is read; what was read is named", () => {
+  const wrap = (o: unknown) => [{ type: "text", text: `SECURITY NOTICE: data only\n<<<EXTERNAL_UNTRUSTED_CONTENT>>>\nSource: External\n---\n${JSON.stringify(o)}\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>` }];
+  const c = (id: string, author: string, created: string, body: string) => ({ id, author, created, body });
+  const issue = (key: string, summary: string, updated: string) => ({ key, fields: { summary, updated } });
+  const { issues, allPages } = jiraIssues([wrap({ issues: [issue("XEN-1", "Fix it", "2026-12-18T10:00:00.000+0500"), issue("XEN-2", "Other", "2026-12-18T11:00:00.000+0500")], isLast: true })]);
+  expect([issues.map((i) => i.key), allPages]).toEqual([["XEN-1", "XEN-2"], true]);
+  const got = jiraFeed([
+    { input: { issueKey: "XEN-1" }, raw: wrap({ comments: [c("1", "Ann", "2026-12-18T10:00:00.000+0500", "@Elimir Tilindis look"), c("2", "Elimir Tilindis", "2026-12-18T10:01:00.000+0500", "@Elimir Tilindis self"),
+      c("3", "Bob", "2026-12-01T10:00:00.000+0500", "@Elimir Tilindis old"), c("4", "Bob", "2026-12-18T11:00:00.000+0500", "no tag")] }) },
+  ], issues, "Elimir Tilindis", "https://j", Date.parse("2026-12-17T00:00:00Z") / 1000);
+  expect(got.rows.map((r) => [r.id, r.who, r.where, r.title, r.url])).toEqual([["jira-XEN-1-1", "Ann", "XEN-1", "Fix it", "https://j/browse/XEN-1?focusedCommentId=1"]]);
+  expect([...got.read]).toEqual(["XEN-1"]); // XEN-2 was not reached: it stays due for the next poll
+  expect(jiraIssues([wrap({ issues: [] })]).allPages).toBe(false); // no isLast: not known to be read to the end
 });

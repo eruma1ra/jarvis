@@ -43,6 +43,38 @@ export function slackItems(raws: unknown[], me: string): Item[] {
 }
 export const parseSlack = (raw: unknown, me: string) => slackItems([raw], me);
 
+/** A Neuronet tool answer as JSON; Atlassian wraps it in an untrusted-content notice, the JSON sits after its "---" line. */
+const json = (raw: unknown): any => {
+  const t = text(raw), body = t.includes("<<<EXTERNAL_UNTRUSTED_CONTENT>>>") ? t.slice(t.indexOf("\n---\n") + 5) : t;
+  try { return JSON.parse(body.slice(body.indexOf("{"), body.lastIndexOf("}") + 1)); } catch { return undefined; }
+};
+/** The issues of a raw Jira search, oldest first as asked, and whether the search was read to its last page. */
+export function jiraIssues(raws: unknown[]) {
+  const pages = raws.map(json);
+  const issues = pages.flatMap((pg) => pg?.issues ?? []).filter((i: any) => i?.key)
+    .map((i: any) => ({ key: String(i.key), summary: String(i.fields?.summary ?? ""), updated: Date.parse(String(i.fields?.updated)) / 1000 }));
+  return { issues, allPages: pages.some((pg) => pg?.isLast === true) };
+}
+
+/** The crew's Jira mention feed (jira-feed.json): every comment since `since` (seconds) that tags him, by someone else, from the
+ *  raw list-comments answers. `read`: the issues whose comments came back. ponytail: the first 100 comments of an issue. */
+export type JiraRow = { id: string; kind: "jira-mention"; who: string; bot: boolean; where: string; title: string; text: string; url: string; at: number };
+export function jiraFeed(raws: { input: any; raw: unknown }[], issues: { key: string; summary: string }[], name: string, jiraUrl: string, since: number) {
+  const read = new Set<string>(), rows: JiraRow[] = [];
+  for (const r of raws) {
+    const key = String(r.input?.issueKey ?? ""), got = json(r.raw);
+    if (!key || !Array.isArray(got?.comments)) continue;
+    read.add(key);
+    for (const c of got.comments) {
+      const at = Date.parse(String(c?.created)) / 1000, body = String(c?.body ?? "");
+      if (!c?.id || c.author === name || !(at >= since) || !body.includes(`@${name}`)) continue;
+      rows.push({ id: `jira-${key}-${c.id}`, kind: "jira-mention", who: String(c.author ?? "?"), bot: false, where: key, title: issues.find((i) => i.key === key)?.summary ?? "",
+        text: body.slice(0, 500), url: `${jiraUrl}/browse/${key}?focusedCommentId=${c.id}`, at });
+    }
+  }
+  return { rows, read };
+}
+
 /** The crew's Алерты feed (local file, read by ~/.local/share/crew src/jarvis.ts): every Slack mention and DM to him, bots
  *  included, with the text and Slack's own bot flag; who counts as a bot beyond that is the crew's call. Parsed here from the
  *  tools' raw answers, so no model decides what is in it. */

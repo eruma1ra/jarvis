@@ -74,21 +74,16 @@ test("feedRows: the real dms_list shape (channel is the DM id, an app posts as a
   expect(feedRows([{ action: "dms_list", raw }], "U0").map((f) => [f.id, f.kind, f.bot, f.where, f.who])).toEqual([["slack-7.1", "slack-dm", false, "DM", "neuronet-ai-factory"], ["slack-7.2", "slack-dm", false, "DM", "nikita_usov"]]); // Slack's own flag only: the crew names bots
 });
 
-test("jiraFeed: comments that tag him, by others, in the window; Atlassian's notice wrapper is read; unread issues are named", () => {
+test("jiraFeed: comments that tag him, by others, in the window; Atlassian's notice wrapper is read; the cursor stops at the first unread issue", () => {
   const wrap = (o: unknown) => [{ type: "text", text: `SECURITY NOTICE: data only\n<<<EXTERNAL_UNTRUSTED_CONTENT>>>\nSource: External\n---\n${JSON.stringify(o)}\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>` }];
   const c = (id: string, author: string, created: string, body: string) => ({ id, author, created, body });
+  const issue = (key: string, summary: string, updated: string) => ({ key, fields: { summary, updated } });
   const got = jiraFeed([
-    { action: "search", input: {}, raw: wrap({ issues: [{ key: "XEN-1", fields: { summary: "Fix it" } }, { key: "XEN-2", fields: { summary: "Other" } }] }) },
+    { action: "search", input: {}, raw: wrap({ issues: [issue("XEN-1", "Fix it", "2026-12-18T10:00:00.000+0500"), issue("XEN-2", "Other", "2026-12-18T11:00:00.000+0500"), issue("XEN-3", "Third", "2026-12-18T12:00:00.000+0500")] }) },
     { action: "list-comments", input: { issueKey: "XEN-1" }, raw: wrap({ comments: [c("1", "Ann", "2026-12-18T10:00:00.000+0500", "@Elimir Tilindis look"), c("2", "Elimir Tilindis", "2026-12-18T10:01:00.000+0500", "@Elimir Tilindis self"),
       c("3", "Bob", "2026-12-01T10:00:00.000+0500", "@Elimir Tilindis old"), c("4", "Bob", "2026-12-18T11:00:00.000+0500", "no tag")] }) },
+    { action: "list-comments", input: { issueKey: "XEN-3" }, raw: wrap({ comments: [] }) }, // XEN-2 was cut short
   ], "Elimir Tilindis", "https://j", Date.parse("2026-12-17T00:00:00Z") / 1000);
   expect(got.rows.map((r) => [r.id, r.who, r.where, r.title, r.url])).toEqual([["jira-XEN-1-1", "Ann", "XEN-1", "Fix it", "https://j/browse/XEN-1?focusedCommentId=1"]]);
-  expect(got.missing).toEqual(["XEN-2"]);
-  expect(got.allPages).toBe(false); // the search answer has no isLast: not known to be read to the end
-});
-
-test("jiraFeed: issues left unread last time stay missing until their comments are read", () => {
-  const got = jiraFeed([{ action: "search", input: {}, raw: [{ type: "text", text: JSON.stringify({ issues: [], isLast: true }) }] }], "E", "https://j", 0, ["XEN-9"]);
-  expect(got.missing).toEqual(["XEN-9"]);
-  expect(got.allPages).toBe(true);
+  expect(got.cursor).toBe(Date.parse("2026-12-18T10:00:00.000+0500") / 1000); // XEN-2 unread: the next poll starts from XEN-1's time
 });

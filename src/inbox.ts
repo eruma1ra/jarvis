@@ -49,14 +49,13 @@ const json = (raw: unknown): any => {
   try { return JSON.parse(body.slice(body.indexOf("{"), body.lastIndexOf("}") + 1)); } catch { return undefined; }
 };
 /** The crew's Jira mention feed (jira-feed.json): every comment since `since` (seconds) that tags him, by someone else. Built in
- *  code from the raw search and list-comments answers. `missing`: issues the search found whose comments were not read this
- *  time; `allPages`: the search reached its last page. What was not read is read on a later poll while it stays in the
- *  window. ponytail: the first 100 comments of an issue. */
+ *  code from the raw search and list-comments answers. The search runs oldest first; `cursor` is the update time (seconds) of
+ *  the last issue in the unbroken run of issues whose comments were read, so the next poll starts there and every poll moves
+ *  forward, whatever was cut short. ponytail: the first 100 comments of an issue. */
 export type JiraRow = { id: string; kind: "jira-mention"; who: string; bot: boolean; where: string; title: string; text: string; url: string; at: number };
-export function jiraFeed(raws: { action: string; input: any; raw: unknown }[], name: string, jiraUrl: string, since: number, pending: string[] = []) {
-  const issues = new Map<string, string>(pending.map((k) => [k, ""])), pages = raws.filter((x) => x.action === "search").map((r) => json(r.raw));
-  for (const pg of pages) for (const i of pg?.issues ?? []) if (i?.key) issues.set(String(i.key), String(i.fields?.summary ?? ""));
-  const allPages = pages.some((pg) => pg?.isLast === true); // the search was read to its last page
+export function jiraFeed(raws: { action: string; input: any; raw: unknown }[], name: string, jiraUrl: string, since: number) {
+  const issues = raws.filter((x) => x.action === "search").flatMap((r) => json(r.raw)?.issues ?? []).filter((i: any) => i?.key)
+    .map((i: any) => ({ key: String(i.key), summary: String(i.fields?.summary ?? ""), updated: Date.parse(String(i.fields?.updated)) / 1000 }));
   const read = new Set<string>(), rows: JiraRow[] = [];
   for (const r of raws.filter((x) => x.action === "list-comments")) {
     const key = String(r.input?.issueKey ?? ""), got = json(r.raw);
@@ -65,11 +64,13 @@ export function jiraFeed(raws: { action: string; input: any; raw: unknown }[], n
     for (const c of got.comments) {
       const at = Date.parse(String(c?.created)) / 1000, body = String(c?.body ?? "");
       if (!c?.id || c.author === name || !(at >= since) || !body.includes(`@${name}`)) continue;
-      rows.push({ id: `jira-${key}-${c.id}`, kind: "jira-mention", who: String(c.author ?? "?"), bot: false, where: key, title: issues.get(key) ?? "",
+      rows.push({ id: `jira-${key}-${c.id}`, kind: "jira-mention", who: String(c.author ?? "?"), bot: false, where: key, title: issues.find((i) => i.key === key)?.summary ?? "",
         text: body.slice(0, 500), url: `${jiraUrl}/browse/${key}?focusedCommentId=${c.id}`, at });
     }
   }
-  return { rows, missing: [...issues.keys()].filter((k) => !read.has(k)), allPages };
+  let cursor: number | undefined;
+  for (const i of issues) { if (!read.has(i.key) || !(i.updated > 0)) break; cursor = i.updated; }
+  return { rows, cursor };
 }
 
 /** The crew's Алерты feed (local file, read by ~/.local/share/crew src/jarvis.ts): every Slack mention and DM to him, bots

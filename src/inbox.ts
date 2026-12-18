@@ -48,16 +48,20 @@ const json = (raw: unknown): any => {
   const t = text(raw), body = t.includes("<<<EXTERNAL_UNTRUSTED_CONTENT>>>") ? t.slice(t.indexOf("\n---\n") + 5) : t;
   try { return JSON.parse(body.slice(body.indexOf("{"), body.lastIndexOf("}") + 1)); } catch { return undefined; }
 };
-/** The crew's Jira mention feed (jira-feed.json): every comment since `since` (seconds) that tags him, by someone else. Built in
- *  code from the raw search and list-comments answers. The search runs oldest first; `cursor` is the update time (seconds) of
- *  the last issue in the unbroken run of issues whose comments were read, so the next poll starts there and every poll moves
- *  forward, whatever was cut short. ponytail: the first 100 comments of an issue. */
-export type JiraRow = { id: string; kind: "jira-mention"; who: string; bot: boolean; where: string; title: string; text: string; url: string; at: number };
-export function jiraFeed(raws: { action: string; input: any; raw: unknown }[], name: string, jiraUrl: string, since: number) {
-  const issues = raws.filter((x) => x.action === "search").flatMap((r) => json(r.raw)?.issues ?? []).filter((i: any) => i?.key)
+/** The issues of a raw Jira search, oldest first as asked, and whether the search was read to its last page. */
+export function jiraIssues(raws: unknown[]) {
+  const pages = raws.map(json);
+  const issues = pages.flatMap((pg) => pg?.issues ?? []).filter((i: any) => i?.key)
     .map((i: any) => ({ key: String(i.key), summary: String(i.fields?.summary ?? ""), updated: Date.parse(String(i.fields?.updated)) / 1000 }));
+  return { issues, allPages: pages.some((pg) => pg?.isLast === true) };
+}
+
+/** The crew's Jira mention feed (jira-feed.json): every comment since `since` (seconds) that tags him, by someone else, from the
+ *  raw list-comments answers. `read`: the issues whose comments came back. ponytail: the first 100 comments of an issue. */
+export type JiraRow = { id: string; kind: "jira-mention"; who: string; bot: boolean; where: string; title: string; text: string; url: string; at: number };
+export function jiraFeed(raws: { input: any; raw: unknown }[], issues: { key: string; summary: string }[], name: string, jiraUrl: string, since: number) {
   const read = new Set<string>(), rows: JiraRow[] = [];
-  for (const r of raws.filter((x) => x.action === "list-comments")) {
+  for (const r of raws) {
     const key = String(r.input?.issueKey ?? ""), got = json(r.raw);
     if (!key || !Array.isArray(got?.comments)) continue;
     read.add(key);
@@ -68,11 +72,7 @@ export function jiraFeed(raws: { action: string; input: any; raw: unknown }[], n
         text: body.slice(0, 500), url: `${jiraUrl}/browse/${key}?focusedCommentId=${c.id}`, at });
     }
   }
-  let cursor: number | undefined;
-  for (const i of issues) { if (!read.has(i.key) || !(i.updated > 0)) break; cursor = i.updated; }
-  // done: the issues read within 3 minutes of the cursor (the search overlap is at most 2), left out of the next search
-  const done = cursor === undefined ? [] : issues.filter((i) => read.has(i.key) && i.updated <= cursor! && i.updated > cursor! - 180).map((i) => i.key);
-  return { rows, cursor, done };
+  return { rows, read };
 }
 
 /** The crew's Алерты feed (local file, read by ~/.local/share/crew src/jarvis.ts): every Slack mention and DM to him, bots

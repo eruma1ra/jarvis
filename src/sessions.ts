@@ -13,7 +13,7 @@ type Live = { queue: string[]; wake?: () => void; ended: boolean; aborted: boole
 export type SessionDeps = {
   tg: Tg; cards: Cards; chat: () => number; query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | AsyncIterable<SDKMessage>;
   recs: () => Record<string, Rec>; save: () => void; env: (task?: boolean) => Record<string, string>;
-  claudePath?: string; model: string; briefDir: string; idleMs: number; tools: (rec: Rec) => Options["mcpServers"]; log: (...a: unknown[]) => void;
+  claudePath?: () => string; model: string; briefDir: string; idleMs: number; tools: (rec: Rec) => Options["mcpServers"]; log: (...a: unknown[]) => void;
   lockedBy?: (rec: Rec, keys: string[]) => Promise<string | undefined>; // a live session already on one of these tickets
   off?: () => boolean; // the one door every start goes through
   kick?: (input: any) => Promise<{ deny: string } | { input: any }>; // a message into one of his chats: only the finisher has the tool, the service checks every send
@@ -92,7 +92,7 @@ export function sessions(d: SessionDeps) {
     return {
       cwd: rec.cwd, env: { ...e, JARVIS_SESSION: "1", PATH: `${join(d.briefDir, "../bin")}:${e.PATH ?? process.env.PATH}` }, model: rec.model ?? d.model, abortController: l.ac,
       disallowedTools: rec.brief === WAKES ? NO_TOOLS.filter((x) => x !== "SendMessage" && x !== "ListAgents") : NO_TOOLS,
-      ...(d.claudePath ? { pathToClaudeCodeExecutable: d.claudePath } : {}),
+      ...(d.claudePath ? { pathToClaudeCodeExecutable: d.claudePath() } : {}),
       settingSources: ["user", "project", "local"],
       permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true, settings: { effortLevel: "high", autoCompactWindow: COMPACT },
       ...(rec.sessionId ? { resume: rec.sessionId } : {}),

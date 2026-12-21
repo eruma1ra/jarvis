@@ -474,7 +474,7 @@ async function run() {
   const booted = Bun.spawnSync(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.toString().trim();
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
-    cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: (task) => env(cfg, onSpare, task), claudePath: claudeBinary(),
+    cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: (task) => env(cfg, onSpare, task), claudePath: claudeBinary, // looked up per start: the desktop app deletes the old version dir on update
     briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), forget, spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, chat: chatTail, desktop: desktopChats(sh), log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },

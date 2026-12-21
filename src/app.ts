@@ -34,7 +34,7 @@ export const activeAlerts = (summary: string) =>
 
 export type AppDeps = {
   cfg: Required<Pick<Config, "ownerId" | "groupId" | "topics">> & Config; state: State; save: () => void; tg: Tg;
-  query: SessionDeps["query"]; env: (task?: boolean) => Record<string, string>; claudePath?: string; briefDir: string; jobDir: string; idleMs: number;
+  query: SessionDeps["query"]; env: (task?: boolean) => Record<string, string>; claudePath?: () => string; briefDir: string; jobDir: string; idleMs: number;
   paperclip: string; sh: (cmd: string[]) => Promise<{ code: number; out: string }>; signedIn: (useSpare: boolean) => Promise<boolean>; spare: (on: boolean) => boolean; hub: Hub;
   crons: (on: boolean, ids?: string[]) => Promise<CronResult>; away: { get: () => boolean; set: (on: boolean) => void };
   alerts?: () => Promise<string>; papercuts?: () => string[]; forget?: (sessionId: string) => void; files?: string;

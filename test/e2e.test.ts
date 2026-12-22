@@ -534,7 +534,7 @@ test("telegram client: splits long text, waits out a 429, keeps the token out of
   await expect(dead.call("sendMessage")).rejects.toThrow("sendMessage: network");
 });
 
-test("local API: token, away off falls through, away on answers through the real hook script", async () => {
+test("local API: token, asksInApp keeps questions in the app, otherwise the real hook script answers from Telegram with context", async () => {
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -543,7 +543,8 @@ test("local API: token, away off falls through, away on answers through the real
   h = harness();
   const tg = telegram("T", () => GROUP, h.tg.base, () => Promise.resolve());
   let on = false;
-  const srv = serve(h.app, { cfg: { ownerId: OWNER, groupId: GROUP, topics }, tg, sh: async () => ({ code: 0, out: `[{"sessionId":"s9","name":"SD-1 review"}]` }), away: { get: () => on, set() {} } }, "LOCAL", 0);
+  const cfg: any = { ownerId: OWNER, groupId: GROUP, topics, asksInApp: true };
+  const srv = serve(h.app, { cfg, tg, sh: async () => ({ code: 0, out: `[{"sessionId":"s9","name":"SD-1 review"}]` }), away: { get: () => on, set() {} } }, "LOCAL", 0);
   const url = `http://127.0.0.1:${srv.port}`;
   const headers = { "x-jarvis-token": "LOCAL" };
   expect((await fetch(`${url}/status`)).status).toBe(403);
@@ -551,22 +552,22 @@ test("local API: token, away off falls through, away on answers through the real
   expect((await fetch(`${url}/post`, { method: "POST", headers, body: `{"topic":"nope","text":"x"}` })).status).toBe(400);
   expect((await fetch(`${url}/post`, { method: "POST", headers, body: `{"topic":"alerts","text":"алерт"}` })).status).toBe(200);
   expect(h.tg.sent(topics.alerts)).toEqual(["алерт"]);
-  const hook = { session_id: "s9", cwd: "/x/y", tool_input: { questions: [{ question: "Да?", options: [{ label: "Да" }, { label: "Нет" }] }] } };
-  expect((await fetch(`${url}/ask`, { method: "POST", headers, body: JSON.stringify(hook) })).status).toBe(204);
-
   const dir = mkdtempSync(join(tmpdir(), "jarvis-hook-"));
+  writeFileSync(join(dir, "t.jsonl"), [{ type: "assistant", message: { content: [{ type: "text", text: "Нашёл два пути." }] } }, { type: "user" }].map((x) => JSON.stringify(x)).join("\n"));
+  const hook = { session_id: "s9", cwd: "/x/y", transcript_path: join(dir, "t.jsonl"), tool_input: { questions: [{ question: "Да?", options: [{ label: "Да" }, { label: "Нет" }] }] } };
+  expect((await fetch(`${url}/ask`, { method: "POST", headers, body: JSON.stringify(hook) })).status).toBe(204);
   writeFileSync(join(dir, "local-token"), "LOCAL");
   const run = (extra: Record<string, string>) => {
     const p = Bun.spawn(["sh", `${import.meta.dir}/../hook-ask.sh`], { stdin: new Blob([JSON.stringify(hook)]), stdout: "pipe", env: { PATH: process.env.PATH!, HOME: dir, JARVIS_DIR: dir, JARVIS_PORT: String(srv.port), ...extra } });
     return new Response(p.stdout).text();
   };
-  expect(await run({})).toBe(""); // no away file: nothing happens
-  writeFileSync(join(dir, "away"), "");
+  expect(await run({})).toBe(""); // asksInApp and away off: the question stays in the app
   expect(await run({ JARVIS_SESSION: "1" })).toBe(""); // jarvis's own sessions use their topic
-  on = true;
+  cfg.asksInApp = false;
   const out = run({});
   for (let i = 0; i < 100 && !h.tg.sent(topics.questions).length; i++) await Bun.sleep(30); // the hook spawns curl: slow on a busy Mac
   expect(h.tg.sent(topics.questions)[0]).toContain("Чат «SD-1 review»");
+  expect(h.tg.sent(topics.questions)[0]).toContain("Нашёл два пути.");
   await h.app.onUpdate(h.tg.press(h.tg.buttons()[0].callback_data));
   const parsed = JSON.parse(await out);
   expect(parsed.hookSpecificOutput.permissionDecision).toBe("allow");

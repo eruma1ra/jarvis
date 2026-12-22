@@ -1,4 +1,5 @@
 // Local API for hooks and scripts. 127.0.0.1 only, token in a header.
+import { readFileSync } from "node:fs";
 import type { Question } from "./cards";
 import type { App, AppDeps, Topics } from "./app";
 
@@ -10,6 +11,19 @@ export function serve(app: App, d: Pick<AppDeps, "cfg" | "tg" | "away" | "sh">, 
     try { name = (JSON.parse(r.out) as { sessionId?: string; name?: string }[]).find((a) => a.sessionId === b.session_id)?.name; } catch {}
     return `Чат «${name ?? b.cwd?.split("/").pop() ?? "?"}»:\n`;
   }
+  /** What the chat said just before it asked: the last text it wrote, short. */
+  function context(path?: string) {
+    if (!path) return "";
+    try {
+      for (const l of readFileSync(path, "utf8").trimEnd().split("\n").slice(-200).reverse()) {
+        const m = JSON.parse(l);
+        if (m.type !== "assistant") continue;
+        const t = (m.message?.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n").trim();
+        if (t) return `💬 ${t.length > 400 ? t.slice(0, 400) + "…" : t}\n\n`;
+      }
+    } catch {}
+    return "";
+  }
   return Bun.serve({
     hostname: "127.0.0.1", port, idleTimeout: 0,
     async fetch(req) {
@@ -19,8 +33,8 @@ export function serve(app: App, d: Pick<AppDeps, "cfg" | "tg" | "away" | "sh">, 
       if (req.method !== "POST") return new Response("not found", { status: 404 });
       const b = (await req.json()) as any;
       if (path === "/ask") {
-        if (!d.away.get()) return new Response(null, { status: 204 }); // the normal dialog shows
-        const answers = await app.cards.ask(topics.questions, b.tool_input.questions as Question[], await from(b), true);
+        if (d.cfg.asksInApp && !d.away.get()) return new Response(null, { status: 204 }); // his switch: questions stay in the app unless away
+        const answers = await app.cards.ask(topics.questions, b.tool_input.questions as Question[], `${await from(b)}${context(b.transcript_path)}`, true);
         if (!answers) return new Response(null, { status: 204 });
         return Response.json({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: { ...b.tool_input, answers } } });
       }

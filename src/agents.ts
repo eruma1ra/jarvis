@@ -28,7 +28,6 @@ export const TOPICS: Record<string, { keys: string[][] | null; role: string }> =
   inbox: { keys: null, role: "Входящие: что люди хотят от тебя в Slack, GitHub и Jira." },
   questions: { keys: null, role: "Вопросы: сюда агенты приходят за решением." },
   alerts: { keys: null, role: "Алерты: что надо разобрать." },
-  agents: { keys: null, role: "Агенты: кто что делает, зачем и на какой модели. Здесь же выбор модели." },
   crew: { keys: CREW_KEYS, role: "Бригада: один режим, ▶️ Работает или ⏸ Пауза. Пока работает, видит твои чаты Claude и не берёт их задачи, ветки и PR. Отчёты в 8:00 и 21:00. Напиши сюда задачу, и она встанет в очередь." },
   cloud: { keys: null, role: "Neuronet: пиши сюда, работа идёт в облаке компании, сон Mac её не остановит. Только чтение. Итог придёт сюда." },
   factory: { keys: AGENT_KEYS, role: "AI Factory: причины сбоев и отмен после начала работы." },

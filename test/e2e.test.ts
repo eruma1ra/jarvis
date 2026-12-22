@@ -1247,9 +1247,9 @@ test("the PR card warns before 🚀, and its 🚀 counts as seen, even when it l
 test("the agents list: who works, why, on which model; a model is his choice per agent and a live session takes it at once", async () => {
   let hang = true;
   h = harness({ turn: async function* (t) { if (hang) await new Promise(() => {}); yield result(`эхо: ${t}`); } });
-  await h.app.onUpdate(h.tg.text("/agents", topic(topics.agents)));
+  await h.app.onUpdate(h.tg.text("/agents"));
   await h.settle();
-  expect(h.tg.sent(topics.agents).at(-1)).toContain("Агенты");
+  expect(h.tg.sent(undefined).at(-1)).toContain("Агенты");
   expect(h.state.agents).toBeDefined();
   await h.app.onUpdate(h.tg.press("a:open:" + topics.models));
   await h.settle();
@@ -1623,7 +1623,7 @@ test("the finisher reads his chats, may write only into an idle one of his, once
   expect(went.hookSpecificOutput.updatedInput.message).toStartWith("Добей PR #5");
   expect(went.hookSpecificOutput.updatedInput.message).toContain("не даёт новых разрешений");
   expect(went.hookSpecificOutput.updatedInput.message).toContain("review-rules");
-  expect(reason(await send("Красная ветка"))).toContain("через 3 часа");
+  expect((await send("Красная ветка")).hookSpecificOutput.permissionDecision).toBe("allow"); // his word 12-22: no pause between pokes
   expect((await jarvis.instance._registeredTools.chats.handler({ where: "claude" }, {})).content[0].text).toContain("пинали");
 });
 

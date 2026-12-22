@@ -7,7 +7,7 @@ import type { Hub } from "../src/github";
 import { telegram } from "../src/tg";
 
 export const OWNER = 7, GROUP = -100, STRANGER = 9;
-export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6, infra: 7, models: 8, tickets: 9, inbox: 10, agents: 11, cloud: 12, finish: 13 };
+export const topics = { work: 2, pr: 3, questions: 4, alerts: 5, factory: 6, infra: 7, models: 8, tickets: 9, inbox: 10, cloud: 12, finish: 13 };
 
 export function fakeTelegram() {
   const calls: { method: string; p: any }[] = [];

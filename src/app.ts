@@ -206,10 +206,9 @@ export function createApp(d: AppDeps) {
     const acc = claudeAccounts(), ent = new Set(ME.enterpriseAccounts ?? []);
     return (await outside())?.filter((p) => ent.has(acc.get(p.sessionId ?? "") ?? "") === enterprise);
   }
-  const KICK_EVERY = 3 * 3600_000;
   const KICK_RULE = "Это сообщение от агента «Доводчик» владельца. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь. Перед работой с PR перечитай в памяти заметку `review-rules`: там текущие правила ревью и вливания, чат мог начаться до их обновления.";
-  /** Every message the finisher sends into a chat passes here: only his idle chats, one message per chat in three hours, and the rule goes with it.
-   *  Without this the same chat is poked on every run, and a busy one is interrupted. */
+  /** Every message the finisher sends into a chat passes here: only his idle chats, and the rule goes with it.
+   *  His word 12-22: a chat is poked whenever he says so, no pause between pokes. Without this a busy one is interrupted. */
   async function kick(input: { to?: string; message?: string }): Promise<{ deny: string } | { input: any }> {
     if (isOff()) return { deny: "Выключено." };
     const name = String(input.to ?? "").replace(/\s\[[0-9a-f]+\]$/i, "");
@@ -219,12 +218,11 @@ export function createApp(d: AppDeps) {
     if (hit.some((p) => p.status !== "idle")) return { deny: "Этот чат сейчас занят. Не мешай ему." };
     return once(name, input.message) ?? { input: { ...input, message: `${input.message}\n\n${KICK_RULE}` } };
   }
-  /** One message per chat in three hours, never an empty one. Undefined = go, and the kick is counted. */
+  /** Never an empty message. Undefined = go, and the kick is noted for the chats list. */
   function once(name: string, message?: string): { deny: string } | undefined {
     if (!String(message ?? "").trim()) return { deny: "Пустое сообщение." };
     const kicks = (state.kicks ??= {}), now = Date.now();
     for (const k of Object.keys(kicks)) if (now - kicks[k]! > 24 * 3600_000) delete kicks[k];
-    if (now - (kicks[name] ?? 0) < KICK_EVERY) return { deny: `Этот чат уже пинали ${Math.round((now - kicks[name]!) / 60_000)} мин назад. Раньше чем через 3 часа не повторяй.` };
     kicks[name] = now;
     save();
     log("kick", name);
@@ -362,7 +360,7 @@ export function createApp(d: AppDeps) {
         }
         return ok(`${parts.join("\n\n")}\n\n## Его открытые PR\n${prs}`);
       });
-    const kickDesk = tool("kick_desktop", "Написать в чат Neuronet Desktop (id из chats). Те же правила, что у SendMessage: только стоящий чат, раз в 3 часа.",
+    const kickDesk = tool("kick_desktop", "Написать в чат Neuronet Desktop (id из chats). Те же правила, что у SendMessage: только стоящий чат.",
       { id: z.string(), message: z.string() }, async (a) => ok(await kickDesktop(a.id, a.message).catch((e) => `Не отправилось: ${String(e).slice(0, 200)}`)));
     if (rec.kind === "task") {
       const finish = tool("finish_task", "Задача готова: итог уйдёт в тему, тема закроется.", { summary: z.string() },
@@ -513,7 +511,6 @@ export function createApp(d: AppDeps) {
   async function liveJira() { if (Date.now() >= jiraHeld) await pinned("jira", t.tickets ?? t.work, home()); }
   const inboxPanel = () => inboxHome(state.inboxList ?? [], clock());
   async function liveInbox() { if (t.inbox && Date.now() >= inboxHeld) await pinned("inbox", t.inbox, inboxPanel()); }
-  async function liveAgents() { if (t.agents && Date.now() >= agentsHeld) await pinned("agents", t.agents, await agentsPanel()); }
   /** New items join the list; one short line says so, and the line before it goes, so the topic does not fill up. The first read only remembers. */
   /** His word 11-12: no ping each time someone writes, only when he has not answered. A message younger than INBOX_WAIT is left
    *  for the next read; one he answered meanwhile never reaches the topic and leaves the list.
@@ -764,7 +761,7 @@ export function createApp(d: AppDeps) {
     if (thread === t.work) return coordinator();
     const agent = AGENTS.find((a) => t[a.id] && t[a.id] === thread);
     if (agent) return agentDesk(agent);
-    const fixed = thread === t.pr ? "PR" : thread === t.questions ? "Вопросы" : thread === t.alerts ? "Алерты" : thread === t.agents ? "Агенты" : null;
+    const fixed = thread === t.pr ? "PR" : thread === t.questions ? "Вопросы" : thread === t.alerts ? "Алерты" : null;
     if (fixed) return desk(thread, fixed);
     return (state.sessions[String(thread)] ??= { key: String(thread), thread, cwd: `${d.jobDir}/${ME.workRepo ?? ""}`, kind: "task", busy: false, title: name ?? `Тема ${thread}` });
   }
@@ -1103,7 +1100,6 @@ export function createApp(d: AppDeps) {
       paperclip: d.paperclip, hub: d.hub, seen: state.seen, log, board: liveBoard, waiting: waiting(), stopped: isOff, run: reviewStopped,
       card: (text, url, b) => tg.send(t.pr, text, [...(b?.length ? [b] : []), [{ label: "🌐 Открыть", url }]], { html: true }),
     });
-    await liveAgents();
     await loopsOnce();
     await cloudOnce();
     save();

@@ -418,7 +418,7 @@ async function setup() {
   }
   const chat = await tg.call("getChat", { chat_id: group });
   if (!chat.is_forum) throw new Error("В группе выключены темы. Включи их в настройках группы и повтори.");
-  const names: [string, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"], ["agents", "Агенты"], ["crew", "🧰 Бригада"], ["cloud", "☁️ Neuronet"], ...AGENTS.map((a): [string, string] => [a.id, a.title])];
+  const names: [string, string][] = [["work", "Работа"], ["pr", "PR"], ["questions", "Вопросы"], ["alerts", "Алерты"], ["crew", "🧰 Бригада"], ["cloud", "☁️ Neuronet"], ...AGENTS.map((a): [string, string] => [a.id, a.title])];
   const topics = (cfg.topics ?? {}) as Topics;
   for (const [k, name] of names)
     if (!topics[k]) topics[k] = (await tg.call("createForumTopic", { chat_id: group, name })).message_thread_id;

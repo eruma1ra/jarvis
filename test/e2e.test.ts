@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { allowed } from "../src/app";
+import { ME } from "../src/me";
 import { chunks, telegram } from "../src/tg";
 import { GROUP, OWNER, STRANGER, harness, result, topics } from "./fake";
 
@@ -312,6 +313,37 @@ test("🚀 lands by itself once ready, says so once, and never while off", async
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1);
   expect(h.tg.sent(topics.pr).filter((x) => x.includes("В очереди")).length).toBe(1);
   expect(h.state.whenReady).toEqual({});
+});
+
+test("autoLand: a clean PR lands without his press, an approval is asked for once, holds stay held, a refusal does not loop", async () => {
+  const pr = (number: number, o: any = {}): any => ({ url: `https://github.com/${o.repo ?? "acme/core"}/pull/${number}`, repo: "acme/core", number, title: "t", state: "clean", mergeable: "MERGEABLE", ci: "SUCCESS", rounds: 1, baseRefName: "staging", head: `h${number}`, isDraft: false, isInMergeQueue: false, busy: null, jobFailed: false, reviewDecision: null, ...o });
+  const good = pr(1), draft = pr(2, { isDraft: true }), busy = pr(3, { busy: "сессия" }), dirty = pr(4, { state: "findings" }), human = pr(5), held = pr(6), release = pr(7, { baseRefName: "main" }), wait = pr(8, { reviewDecision: "REVIEW_REQUIRED" }), tagged = pr(9, { repo: "acme/automations", baseRefName: "main", title: "[no auto-merge] t" });
+  const calls: string[] = [];
+  let refuse = false;
+  h = harness({ prs: [good, draft, busy, dirty, human, held, release, wait, tagged], state: { hold: { [held.url]: true } }, sh: async (c) => {
+    const line = c.join(" ");
+    calls.push(line);
+    if (line.includes("graphql")) return { code: refuse ? 1 : 0, out: "x" };
+    return { code: 0, out: line.includes("labels,files") ? JSON.stringify({ labels: line.includes(human.url) ? [{ name: "needs-human" }] : [], files: [{ path: ".deploy/x.json" }] }) : line.includes("checks") ? "[]" : "" };
+  } });
+  const queued = () => calls.filter((c) => c.includes("graphql")).map((c) => c.split(" ").at(-1));
+  await h.app.tickOnce();
+  expect(queued()).toEqual([]); // no flag: only his press lands
+  ME.autoLand = true;
+  try {
+    await h.app.tickOnce();
+    expect(queued()).toEqual(["h1"]); // deploy files bring no question
+    expect(h.tg.sent(topics.questions)).toEqual([]);
+    expect(calls.filter((c) => c.startsWith("gh pr ready"))).toEqual([]); // a draft waits for his look
+    expect(calls.filter((c) => c.startsWith("gh pr merge"))).toEqual([]);
+    await h.app.tickOnce();
+    expect(calls.filter((c) => c.includes("pr-rules.py ask"))).toHaveLength(1);
+    expect(calls.find((c) => c.includes("pr-rules.py ask"))).toEndWith("ask 8 acme/core");
+    refuse = true;
+    good.head = "h1b";
+    for (let i = 0; i < 5; i++) await h.app.tickOnce();
+    expect(queued().filter((x) => x === "h1b")).toHaveLength(3);
+  } finally { delete ME.autoLand; }
 });
 
 test("✖️ takes the wish back, 🛠 starts a worker only on the press", async () => {

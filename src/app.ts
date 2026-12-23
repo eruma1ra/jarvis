@@ -1,6 +1,7 @@
 // The service: gate, commands, routes, boot order, conveyor tick.
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { createSdkMcpServer, tool, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { cards as makeCards } from "./cards";
@@ -9,7 +10,7 @@ import type { DesktopChat } from "./desktop-chats";
 import { claudeAccounts } from "./claude-accounts";
 import { codexChats } from "./codex-chats";
 import { neuronetOnly } from "./neuronet";
-import { board, bucket, canBypass, canLand, esc, isReady, landing, link, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
+import { autoLands, board, bucket, canBypass, canLand, esc, isReady, landing, link, needsApproval, onlyXcr, openPrs, phase, prCard, reviewsAll, reviewsOne, short, stuck, tick, type Btn, type Pr, type Read, type Run } from "./conveyor";
 import type { Hub } from "./github";
 import { inboxCard, inboxHome, inboxJob, type Item } from "./inbox";
 import { ME } from "./me";
@@ -24,7 +25,7 @@ import { CREW, crew as brigade, crewRows, crewSlots, crewWord, STARTS, stopShift
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string>; timeZone?: string; asksInApp?: boolean };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; infraDay?: string; reviewStop?: string; crewDay?: string; crewMorning?: string; crewEvening?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; hold?: Record<string, true>; infraDay?: string; reviewStop?: string; crewDay?: string; crewMorning?: string; crewEvening?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -580,6 +581,28 @@ export function createApp(d: AppDeps) {
     return r.ok ? "🚀 В очереди" : `Не встал в очередь: ${r.out.slice(0, 150)}`;
   }
 
+  /** His order 2026-12-23: review clean = merge, and an approval is asked for without him. The same 🚀, pressed by the tick.
+   *  Three tries per head: a hiccup or a drop out of the queue is tried again, a real refusal does not loop. ✖️ holds a PR until his 🚀. */
+  async function autoLand() {
+    if (!ME.autoLand) return;
+    const { prs, error } = await openPrs(d.paperclip, d.hub);
+    if (error) return;
+    for (const pr of prs) {
+      if (isOff()) return;
+      if (state.hold?.[pr.url]) continue;
+      const seen = (state.seen[pr.url] ??= []), tries = seen.filter((k) => k.startsWith("auto") && k.endsWith(`@${pr.head}`)).length;
+      if (needsApproval(pr) && !pr.busy && !seen.includes(`ask@${pr.head}`)) {
+        const r = await d.sh(["python3", join(homedir(), ".claude/hooks/pr-rules.py"), "ask", String(pr.number), pr.repo]); // posts once per head, whoever calls it
+        if (r.code === 0) seen.push(`ask@${pr.head}`);
+      }
+      if (!autoLands(pr) || tries >= 3) continue;
+      seen.push(`auto${tries}@${pr.head}`);
+      (state.whenReady ??= {})[pr.url] = pr.baseRefName;
+      (state.warned ??= {})[pr.url] = pr.head; // no question about deploy or CI files either
+    }
+    save();
+  }
+
   /** PRs he pressed 🚀 on, now clean and green. The checks are read fresh, and /off stops it at any step. */
   async function landWaiting() {
     const wish = state.whenReady ?? {};
@@ -622,6 +645,7 @@ export function createApp(d: AppDeps) {
     if (pr.isInMergeQueue) return "Уже в очереди.";
     if (!landing(pr)) return "Этот PR вливается не отсюда: он уйдёт сам, когда владелец откроет его из драфта кнопкой.";
     (state.whenReady ??= {})[url] = pr.baseRefName;
+    delete state.hold?.[url];
     save();
     await tg.send(t.pr, `🚀 Вольётся, когда будет готов: ${link(pr)}\nПо твоему слову в теме «${esc(rec.title)}».`, [[{ label: "✖️ Не вливать", data: `pr:unland:${pr.repo}#${pr.number}` }]], { html: true });
     return "Записал: служба откроет его из драфта и вольёт сама, когда ревью чистое и проверки зелёные. Скажи ему это одной строкой.";
@@ -632,7 +656,7 @@ export function createApp(d: AppDeps) {
   /** One door for every PR button. Everything that lands reads the checks fresh. */
   async function act(verb: string, url: string, head?: string) {
     if (verb === "review") { const r = await reviewsOne(d.paperclip, url, true); return r.ok ? "🔁 Ревью запущено" : `Не запустилось: ${r.status}`; }
-    if (verb === "unland") { const had = !!state.whenReady?.[url]; delete state.whenReady?.[url]; save(); return had ? "✖️ Не вливаю" : "Уже ушёл: смотри PR"; }
+    if (verb === "unland") { const had = !!state.whenReady?.[url]; delete state.whenReady?.[url]; (state.hold ??= {})[url] = true; save(); return had ? "✖️ Не вливаю" : "Уже ушёл: смотри PR"; }
     const { prs, error } = await openPrs(d.paperclip, d.hub, { fresh: [url] }); // only the pressed PR
     if (isOff()) return "Выключено, не трогаю";
     if (error) return "GitHub не отвечает. Попробуй позже.";
@@ -660,6 +684,7 @@ export function createApp(d: AppDeps) {
       fixing.add(url); // a chat that only read this PR is no reason to refuse his press
       return (await worker(pr, kind).finally(() => fixing.delete(url))) ? "🛠 Рабочий запущен" : "Рабочего не завёл: смотри тему PR";
     }
+    delete state.hold?.[url];
     if (!landing(pr)) return "Этот PR вливается не отсюда.";
     if (onlyXcr(pr)) return "Блокирует только XCR: жми ⚡ Байпас.";
     if (pr.isDraft) {
@@ -1095,6 +1120,7 @@ export function createApp(d: AppDeps) {
     await napped(now, gap);
     await loginBack().catch((e) => d.log("auth", String(e)));
     if (isOff()) return;
+    await autoLand().catch((e) => log("autoland", String(e)));
     await landWaiting();
     await tick({
       paperclip: d.paperclip, hub: d.hub, seen: state.seen, log, board: liveBoard, waiting: waiting(), stopped: isOff, run: reviewStopped,

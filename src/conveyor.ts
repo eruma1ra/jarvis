@@ -65,6 +65,12 @@ export function landing(pr: Pr): "queue" | "merge" | null {
   return r.land === "hand" || r.land === "self" ? null : "merge";
 }
 export const canLand = (pr: Pr) => isReady(pr) && !pr.isDraft && gate(pr) !== "approval";
+/** A person holds this PR: a draft (night and scouting PRs wait there for his look), needs-human, or the repo's no-auto-merge tag. */
+const onHold = (pr: Pr) => pr.isDraft || !pr.facts || pr.facts.needsHuman || (!!rule(pr).mergeTag && pr.title.toLowerCase().includes(rule(pr).mergeTag!.toLowerCase()));
+/** Clean, green and nobody on it: lands without his press. */
+export const autoLands = (pr: Pr) => isReady(pr) && !pr.busy && !onHold(pr) && !needsApproval(pr) && !!landing(pr);
+/** Only a person's approval is missing. A PR on hold asks nobody. */
+export const needsApproval = (pr: Pr) => isReady(pr) && !onHold(pr) && (gate(pr) === "approval" || pr.reviewDecision === "REVIEW_REQUIRED");
 /** Clean and mergeable, and only XCR stands in the way: 🚀 can never land it, ⚡ can. */
 export const onlyXcr = (pr: Pr) => pr.state === "clean" && pr.mergeable === "MERGEABLE" && gate(pr) === "noise" && !!landing(pr) && !pr.isDraft && !pr.isInMergeQueue && pr.reviewDecision !== "CHANGES_REQUESTED";
 /** The two cases he allowed: only XCR blocks, or a CI repair with a red test. Never past a red security check. */

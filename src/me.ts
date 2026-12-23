@@ -15,6 +15,8 @@ export type Me = {
   /** crons: the jobs /off and /on switch, id → name. cronFilter: a name part that narrows the list call to them. */
   crons?: Record<string, string>; cronFilter?: string; alertCron?: string;
   neuronet?: { mcp?: string; proxy?: string; web?: string; apps?: string[] };
+  /** autoLand: a PR with a clean review lands without his press (his order 2026-12-23). Missing = only his 🚀 lands. */
+  autoLand?: boolean;
   repos?: Record<string, RepoRule>; checks?: { junk?: string; approval?: string };
 };
 

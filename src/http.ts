@@ -32,26 +32,13 @@ export function question(path?: string): { ask: string; recap: string; labels: s
   return last.endsWith("?") ? { ask: last.length > 600 ? `…${last.slice(-600)}` : last, recap: "", labels: [] } : undefined;
 }
 
-type Deps = Pick<AppDeps, "cfg" | "tg" | "away" | "sh"> & { off?: () => boolean; say?: (to: string, message: string) => Promise<void> };
-export function serve(app: App, d: Deps, token: string, port = 3212) {
+export function serve(app: App, d: Pick<AppDeps, "cfg" | "tg" | "away" | "sh">, token: string, port = 3212) {
   const topics = d.cfg.topics;
-  /** A turn of one of his chats ended, or he wrote into it. A question at the end of a turn becomes a card in Вопросы; his answer goes back into the chat. */
+  /** A turn of one of his chats ended, or he wrote into it: the old question is over, a question at the end of the turn becomes a card. */
   async function chat(b: { session_id?: string; transcript_path?: string; hook_event_name?: string }) {
-    const id = b.session_id;
-    if (!id) return;
-    await app.cards.cancel((c) => c.key === id); // the chat moved on: its old question is over
-    if (b.hook_event_name !== "Stop" || d.off?.() || (d.cfg.asksInApp && !d.away.get())) return;
-    const q = question(b.transcript_path);
-    if (!q) return;
-    const r = await d.sh(["claude", "agents", "--json"]).catch(() => ({ code: 1, out: "[]" }));
-    let name: string | undefined;
-    try { name = (JSON.parse(r.out) as { sessionId?: string; name?: string }[]).find((a) => a.sessionId === id)?.name; } catch {}
-    if (!name) return; // not one of his live chats: nowhere to bring the answer
-    app.log("ask", name, q.ask.slice(0, 80));
-    const a = (await app.cards.ask(topics.questions, [{ question: q.ask, options: q.labels.map((label) => ({ label })) }], `Чат «${name}»\n${q.recap ? `💬 ${q.recap}\n\n` : ""}`, false, { key: id }))?.[q.ask];
-    if (!a) return;
-    await d.say!(name, `Ответ владельца из Telegram на твой вопрос «${q.ask.slice(0, 200)}»:\n\n${a}`)
-      .catch((e) => d.tg.send(topics.questions, `⚠️ Ответ не дошёл до чата «${name}»: ${String(e).slice(0, 200)}. Ответь в самом чате.`));
+    if (!b.session_id) return;
+    const q = b.hook_event_name === "Stop" && !(d.cfg.asksInApp && !d.away.get()) ? question(b.transcript_path) : undefined;
+    await app.chatAsk(b.session_id, q);
   }
   async function from(b: { session_id?: string; cwd?: string }) {
     const r = await d.sh(["claude", "agents", "--json"]).catch(() => ({ code: 1, out: "[]" }));

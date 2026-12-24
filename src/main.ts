@@ -492,12 +492,12 @@ async function run() {
   const app = createApp({
     booted, exit: () => setTimeout(() => process.exit(0), 1000), // KeepAlive brings it back
     cfg: cfg as any, state, save: () => write("state.json", state), tg, query: query as any, env: (task) => env(cfg, onSpare, task), claudePath: claudeBinary, // looked up per start: the desktop app deletes the old version dir on update
-    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), forget, spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, chat: chatTail, desktop: desktopChats(sh), log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
+    briefDir: join(ROOT, "brief"), jobDir: join(HOME, "Documents/Job"), idleMs: 10 * 60_000, paperclip: PAPERCLIP, sh, signedIn: (useSpare) => signedIn(cfg, useSpare), forget, spare: (on) => { onSpare = on && !!spare(); return onSpare; }, hub: github(async () => (await sh(["gh", "auth", "token"])).out.trim()), crons: crons(cfg), alerts: alerts(cfg), tickets: tickets(cfg), inbox: inbox(cfg), jiraComments, said, chat: chatTail, desktop: desktopChats(sh), say: (to, message) => say(cfg, to, message), log, reflect: reflect(cfg), judge: judge(cfg), cloud: cloud(cfg), hear,
     papercuts, files: join(HOME, ".cache/jarvis/in"),
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
   if (cfg.neuronet) neuronetProxy(log);
-  serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} }, off: () => !!state.off, say: (to, message) => say(cfg, to, message) }, localToken());
+  serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} } }, localToken());
   await app.boot();
   log("jarvis запущен");
   setInterval(() => app.tickOnce().catch((e) => app.log("tick", String(e))), 120_000);

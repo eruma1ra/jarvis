@@ -1,9 +1,9 @@
 // Buttons that wait for a press. No timeouts: a card waits until pressed or cancelled.
 import { md, type Button, type Tg } from "./tg";
 
-type Card = { id: string; thread?: number; home?: number; question: boolean; msg: number; text: string; labels: string[]; done: (v: string | null) => void; desktop: boolean; md: boolean; key?: string };
+type Card = { id: string; thread?: number; home?: number; question: boolean; msg: number; text: string; labels: string[]; done: (v: string | null) => void; desktop: boolean; md: boolean };
 export type Question = { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] };
-export type Where = { home?: number; link?: string; sent?: (msg: number) => void; key?: string }; // sent: the card is up, this is its message. key: whose card it is (a chat's session id)
+export type Where = { home?: number; link?: string; sent?: (msg: number) => void }; // sent: the card is up, this is its message
 const YES = "✅ Разрешить", NO = "⛔ Запретить";
 
 export function cards(tg: Tg, chat: () => number) {
@@ -14,7 +14,6 @@ export function cards(tg: Tg, chat: () => number) {
   async function close(c: Card, value: string | null, note: string) {
     open.delete(c.id);
     c.done(value);
-    if (value === null && c.key) return void (await tg.call("deleteMessage", { chat_id: chat(), message_id: c.msg }).catch(() => {})); // he answered in the app: no dead card stays
     const text = `${c.text}\n\n→ ${note}`.slice(0, 4096);
     await tg.call("editMessageText", { chat_id: chat(), message_id: c.msg, ...(c.md ? { text: md(text), parse_mode: "HTML" } : { text }) }).catch(() => {});
   }
@@ -27,7 +26,7 @@ export function cards(tg: Tg, chat: () => number) {
     const m = await tg.send(thread, text, rows, { md: !!o.question });
     o.sent?.(m.message_id);
     return new Promise<string | null>((done) =>
-      open.set(id, { id, thread, home: o.home ?? thread, question: !!o.question, msg: m.message_id, text: text.slice(-3500), labels, done, desktop: !!o.desktop, md: !!o.question, key: o.key }));
+      open.set(id, { id, thread, home: o.home ?? thread, question: !!o.question, msg: m.message_id, text: text.slice(-3500), labels, done, desktop: !!o.desktop, md: !!o.question }));
   }
 
   /** Every question in turn. null means the wait was cancelled. */

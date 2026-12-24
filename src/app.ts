@@ -25,7 +25,7 @@ import { CREW, crew as brigade, crewRows, crewSlots, crewWord, STARTS, stopShift
 export type Topics = { work: number; pr: number; questions: number; alerts: number; [agent: string]: number | undefined };
 export type Config = { ownerId?: number; groupId?: number; topics?: Topics; model?: string; claudeConfigDir?: string; neuronet?: boolean; tokenOnly?: boolean; neuronetOnly?: boolean; keyboards?: Record<string, string>; timeZone?: string; asksInApp?: boolean };
 type Pin = { id: number; key: string; pinned?: boolean };
-export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; hold?: Record<string, true>; infraDay?: string; reviewStop?: string; crewDay?: string; crewMorning?: string; crewEvening?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
+export type State = { offset: number; off: Snapshot | null; sessions: Record<string, Rec>; seen: Record<string, string[]>; asked?: Record<string, string>; chatAsks?: Record<string, { msg: number; name: string; ask: string; text: string; labels: string[] }>; kicks?: Record<string, number>; nudge?: string; warned?: Record<string, string>; reflected?: string; reflectedAt?: number; resume?: string; fixes?: Record<string, Fix[]>; autopilot?: boolean; loops?: Record<string, { every: number; text: string; next: number }>; jobs?: Record<string, { at: number; text: string }>; alive?: number; loggedOut?: { id: number; at: number }; backup?: { id: number; at: number; tried?: number }; nap?: { id: number; since: number; last: number; wakes: number }; board?: Pin; jira?: Pin; inbox?: Pin; agents?: Pin; inboxList?: Item[]; inboxSeen?: string[]; inboxPing?: number; bus?: Record<string, { from: string; to: string; text: string }>; offers?: Record<string, Step[]>; alerts: Record<string, number>; tickets?: string[]; ticketList?: Ticket[]; ticketsAt?: number; ticketsFailed?: boolean; copies?: { board?: number; jira?: number; inbox?: number; agents?: number }; sweep?: string; whenReady?: Record<string, number | string>; hold?: Record<string, true>; infraDay?: string; reviewStop?: string; crewDay?: string; crewMorning?: string; crewEvening?: string; limit?: { status?: string; type?: string; resetsAt?: number; used?: number; warned?: number } };
 export type Step = { title: string; repo: string; prompt: string };
 export const newState = (): State => ({ offset: 0, off: null, sessions: {}, seen: {}, alerts: {} });
 
@@ -41,6 +41,7 @@ export type AppDeps = {
   alerts?: () => Promise<string>; papercuts?: () => string[]; forget?: (sessionId: string) => void; files?: string;
   said?: (sessionId: string) => string;
   desktop?: { list: () => Promise<DesktopChat[] | null>; send: (id: string, text: string) => Promise<void> }; // his Neuronet Desktop chats: open tabs
+  say?: (to: string, message: string) => Promise<void>; // his answer into one of his chats
   chat?: (sessionId: string) => { user: string; answer: string; model: string; at: number; waits: string } | undefined; // the end of a chat, words only // what a chat wrote itself in the last hours
   inbox?: (mail?: boolean, halt?: () => boolean) => Promise<Item[]>; jiraComments?: (keys: string[]) => Promise<Item[]>;
   booted?: string; exit?: () => void; // the commit this process runs, and how it leaves so that KeepAlive starts the new code
@@ -206,6 +207,36 @@ export function createApp(d: AppDeps) {
   async function outsideOf(enterprise: boolean) {
     const acc = claudeAccounts(), ent = new Set(ME.enterpriseAccounts ?? []);
     return (await outside())?.filter((p) => ent.has(acc.get(p.sessionId ?? "") ?? "") === enterprise);
+  }
+  /** The question one of his chats ended its turn with stands in Вопросы as a card; no question = the chat moved on and its card goes.
+   *  The cards live in the state: a restart does not kill them. */
+  const turns = new Map<string, number>(); // the newest event of a chat wins: an older one that is still looking the chat up drops out
+  async function chatAsk(id: string, q?: { ask: string; recap: string; labels: string[] }) {
+    const asks = (state.chatAsks ??= {}), old = asks[id], turn = (turns.get(id) ?? 0) + 1;
+    turns.set(id, turn);
+    if (old) { delete asks[id]; save(); await tg.call("deleteMessage", { chat_id: chat(), message_id: old.msg }).catch(() => {}); }
+    if (!q || isOff()) return;
+    const name = (await outside())?.find((p) => p.sessionId === id)?.name;
+    if (!name || turns.get(id) !== turn) return; // not one of his live chats; or the chat moved on meanwhile
+    const text = [`Чат «${name}»`, q.recap && `💬 ${q.recap}`, `❓ ${q.ask}`, "✍️ Или ответь на это сообщение своим текстом."].filter(Boolean).join("\n\n");
+    const m = await tg.send(t.questions, text, q.labels.length ? q.labels.map((label, i) => [{ label: label.slice(0, 60), data: `q:${id}:${i}` }]) : undefined);
+    asks[id] = { msg: m.message_id, name, ask: q.ask, text, labels: q.labels };
+    save();
+    log("ask", name, q.ask.slice(0, 80));
+  }
+  /** His press or text goes into the chat as his answer. False: this card is already closed. */
+  async function chatAnswer(id: string, answer: string) {
+    const a = state.chatAsks?.[id];
+    if (!a) return false;
+    delete state.chatAsks![id];
+    save();
+    await tg.call("editMessageText", { chat_id: chat(), message_id: a.msg, text: `${a.text}\n\n→ ${answer}`.slice(0, 4096) }).catch(() => {});
+    const name = (await outside())?.find((p) => p.sessionId === id)?.name ?? a.name; // a chat may get a new title while it waits
+    // ponytail: two chats with one title make SendMessage refuse; then he answers in the chat itself
+    await d.say!(name, `Ответ владельца из Telegram на твой вопрос «${a.ask.slice(0, 200)}»:\n\n${answer}`)
+      .catch((e) => tg.send(t.questions, `⚠️ Ответ не дошёл до чата «${name}»: ${String(e).slice(0, 200)}. Ответь в самом чате.`));
+    log("answer", name, answer.slice(0, 60));
+    return true;
   }
   const KICK_RULE = "Это сообщение от агента «Доводчик» владельца. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь. Перед работой с PR перечитай в памяти заметку `review-rules`: там текущие правила ревью и вливания, чат мог начаться до их обновления.";
   /** Every message the finisher sends into a chat passes here: only his idle chats, and the rule goes with it.
@@ -752,6 +783,8 @@ export function createApp(d: AppDeps) {
     if (isOff()) return void (await tg.send(thread, "Выключено. /on включает."));
     const answered = m.reply_to_message?.forum_topic_created ? undefined : m.reply_to_message; // every message in a topic "replies" to the topic itself
     if (text && !media && cards.reply(thread, text, answered?.message_id)) return;
+    const asked = answered && Object.entries(state.chatAsks ?? {}).find(([, a]) => a.msg === answered.message_id)?.[0];
+    if (asked && text && !media) return void (await chatAnswer(asked, text));
     if (m.heard) text = `[Голосовое, распознано машиной: имена и термины могут быть с ошибками.]\n${text}`;
     if (media) {
       const path = d.files ? await tg.file(media.file_id, d.files).catch((e) => { log("file", String(e)); return null; }) : null;
@@ -841,6 +874,11 @@ export function createApp(d: AppDeps) {
     if (!allowed(cfg, cb.from, cb.message?.chat)) return tg.call("answerCallbackQuery", { callback_query_id: cb.id }).catch(() => {});
     const data: string = cb.data ?? "";
     if (data.startsWith("c:")) return cards.press(cb);
+    if (data.startsWith("q:")) {
+      const [, id, i] = data.split(":"), label = state.chatAsks?.[id!]?.labels[Number(i)];
+      await tg.call("answerCallbackQuery", { callback_query_id: cb.id, ...(label ? {} : { text: "Вопрос уже закрыт" }) }).catch(() => {});
+      return void (label && (await chatAnswer(id!, label)));
+    }
     const [ns, what, ref, head] = data.split(":");
     const [repo, n] = (ref ?? "").split("#");
     const url = `https://github.com/${repo}/pull/${n}`;
@@ -1323,6 +1361,6 @@ export function createApp(d: AppDeps) {
   }
 
   // neuronetOnly: the login is only the work tasks', it never holds Jarvis's own runs
-  return { tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !neuronetOnly(cfg) && !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, crewOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
+  return { chatAsk, tell, offer, boot, poll, onUpdate, tickOnce, log, loggedOut: () => !neuronetOnly(cfg) && !!state.loggedOut, alertsOnce, papercutsOnce, ticketsOnce, inboxOnce, sweepOnce, crewOnce, finishOnce, reflectOnce, cleanOnce, sameWork, status, startTask, sessions, cards, idle: () => chain, coordinator, menu };
 }
 export type App = ReturnType<typeof createApp>;

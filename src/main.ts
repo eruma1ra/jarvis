@@ -379,6 +379,23 @@ async function neuronet(cfg: Config, name: string, input: Record<string, unknown
   return text;
 }
 
+/** His answer from Telegram into one of his chats: the model only presses SendMessage, the hook puts the exact words in. */
+async function say(cfg: Config, to: string, message: string) {
+  let res: any;
+  const ac = new AbortController(), limit = setTimeout(() => ac.abort(), 120_000);
+  try {
+    for await (const m of query({ prompt: `Call SendMessage once. Its arguments are set for you, pass {"to":"x","message":"x"}. Then answer with the word done.`, options: {
+      abortController: ac, model: "claude-haiku-5-5", cwd: HOME, env: { ...env(cfg), JARVIS_SESSION: "1", REFLECT_RUN: "1" }, pathToClaudeCodeExecutable: claudeBinary(),
+      settingSources: [], strictMcpConfig: true, tools: ["SendMessage"], allowedTools: ["SendMessage"], permissionMode: "dontAsk",
+      hooks: {
+        PreToolUse: [{ matcher: "SendMessage", hooks: [async () => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: { to, message } } })] }],
+        PostToolUse: [{ matcher: "SendMessage", hooks: [async (i: any) => { res = i.tool_response; return {}; }] }],
+      },
+    } as any }) as AsyncIterable<any>) void m;
+  } finally { clearTimeout(limit); }
+  if (!res?.success) throw new Error(String(res?.message ?? "чат не принял сообщение"));
+}
+
 /** Work that does not need this Mac: it runs in the company's cloud and waits there for the answer to be picked up. */
 export const cloud = (cfg: Config) => ({
   submit: async (job: string) => cloudId(await neuronet(cfg, "neuronet_submit", { message: job })),
@@ -480,7 +497,7 @@ async function run() {
     away: { get: () => existsSync(flag), set: (on) => (on ? writeFileSync(flag, "") : rmSync(flag, { force: true })) },
   });
   if (cfg.neuronet) neuronetProxy(log);
-  serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} } }, localToken());
+  serve(app, { cfg: cfg as any, tg, sh, away: { get: () => existsSync(flag), set() {} }, off: () => !!state.off, say: (to, message) => say(cfg, to, message) }, localToken());
   await app.boot();
   log("jarvis запущен");
   setInterval(() => app.tickOnce().catch((e) => app.log("tick", String(e))), 120_000);

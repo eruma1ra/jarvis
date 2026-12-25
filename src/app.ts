@@ -320,7 +320,7 @@ export function createApp(d: AppDeps) {
     return by;
   }
 
-  async function startTask(a: { title: string; repo: string; prompt: string; pr?: string; goal?: string }) {
+  async function startTask(a: { title: string; repo: string; prompt: string; pr?: string; goal?: string; model?: string }) {
     if (isOff()) throw new Error("Выключено");
     const cwd = resolve(d.jobDir, a.repo);
     if (!cwd.startsWith(`${d.jobDir}/`) || !existsSync(cwd)) throw new Error(`Нет такой папки в ${d.jobDir}: ${a.repo}`);
@@ -328,7 +328,7 @@ export function createApp(d: AppDeps) {
     if (twin) { sessions.send(twin, a.prompt); return twin; }
     const topic = await tg.call("createForumTopic", { chat_id: chat(), name: a.title.slice(0, 128) });
     const thread: number = topic.message_thread_id;
-    const rec: Rec = { key: String(thread), thread, title: a.title, cwd, kind: "task", busy: false, ...(a.pr ? { pr: a.pr } : {}) };
+    const rec: Rec = { key: String(thread), thread, title: a.title, cwd, kind: "task", busy: false, ...(a.pr ? { pr: a.pr } : {}), ...(a.model ? { model: a.model } : {}) };
     state.sessions[rec.key] = rec;
     const job = `${a.prompt}\n\nРабочая папка: ${cwd}/.worktrees/${slug(a.title, `task-${thread}`)}`;
     sessions.send(rec, a.goal ? `/goal ${job}\n\nГотово, только когда: ${a.goal}. Работу приняли субагенты-проверяющие, а не ты сам.` : job); // a night task: it cannot hand in the goal until the checkers accept it
@@ -410,7 +410,7 @@ export function createApp(d: AppDeps) {
       return { jarvis: createSdkMcpServer({ name: "jarvis", tools: [finish, post, say, land, restart] }) };
     }
     const start = tool("start_task", "Завести задачу: своя тема и своя сессия. repo = папка в ~/Documents/Job.",
-      { title: z.string(), repo: z.string(), prompt: z.string(), goal: z.string().optional().describe("Для долгой задачи, например на ночь: условие, которое можно проверить. Сессия не закончит, пока оно не выполнено.") },
+      { title: z.string(), repo: z.string(), prompt: z.string(), goal: z.string().optional().describe("Для долгой задачи, например на ночь: условие, которое можно проверить. Сессия не закончит, пока оно не выполнено."), model: z.string().optional().describe("Модель, если он её назвал: claude-opus-5-6, claude-sonnet-5-6 и т. п.") },
       async (a) => {
         const busy = await sameWork(a.title, rec.sessionId); // the title says what the task is; the prompt may name a ticket only to keep away from it
         if (busy) return ok(`Не завёл: над этим уже работает сессия «${busy.name}». Сделай работу сам или возьми другой кусок.`);

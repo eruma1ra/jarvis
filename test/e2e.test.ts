@@ -209,6 +209,12 @@ test("start_task opens a topic and a session; repo outside Job is refused", asyn
   expect(h.app.startTask({ title: "x", repo: "../..", prompt: "y" })).rejects.toThrow();
 });
 
+test("start_task runs on the model he named", async () => {
+  h = harness();
+  const rec = await h.app.startTask({ title: "SD-7", repo: "core", prompt: "y", model: "claude-opus-5-6" });
+  expect(rec.model).toBe("claude-opus-5-6");
+});
+
 test("/status is the panel with buttons, /away toggles, no model involved", async () => {
   h = harness();
   await h.app.onUpdate(h.tg.text("/status"));

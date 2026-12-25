@@ -15,7 +15,7 @@ export const AGENTS: Agent[] = [
 ];
 
 /** What an agent can run on. The default is Opus: it does the work, the others are his choice per agent. */
-export const MODELS: [string, string][] = [["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"], ["claude-fable-5-1", "Fable 5.1"]];
+export const MODELS: [string, string][] = [["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"], ["claude-fable-5-1", "Fable 5.1"], ["claude-opus-5-6", "Opus 5.6"]];
 export const modelName = (id: string) => MODELS.find((m) => m[0] === id)?.[1] ?? id;
 
 const AGENT_KEYS = [["▶️ Запустить", "⏹ Остановить"]];

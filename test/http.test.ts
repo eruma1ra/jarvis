@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { question } from "../src/http";
@@ -32,6 +32,7 @@ test("a chat's question is a card in Вопросы: a press answers into the ch
     expect(h.tg.buttons().map((b) => b.callback_data)).toEqual(["q:s9:0", "q:s9:1"]);
     await h.app.onUpdate(h.tg.press("q:s9:0"));
     expect(said).toEqual(["Чат про PR: Ответ владельца из Telegram на твой вопрос «Делаем PR?»:\n\nДелай PR"]);
+    expect(JSON.parse(readFileSync(process.env.TG_PRESS_LOG!, "utf8").trim().split("\n").at(-1)!)).toMatchObject({ session: "s9", ask: "Делаем PR?", answer: "Делай PR" });
     await h.app.onUpdate(h.tg.press("q:s9:0")); // the card is closed: a second press does nothing
     expect(said.length).toBe(1);
     await h.app.chatAsk("s9", { ask: "Вливать?", recap: "", labels: [] });

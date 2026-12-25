@@ -1,7 +1,7 @@
 // The service: gate, commands, routes, boot order, conveyor tick.
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createSdkMcpServer, tool, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { cards as makeCards } from "./cards";
@@ -232,12 +232,16 @@ export function createApp(d: AppDeps) {
     save();
     await tg.call("editMessageText", { chat_id: chat(), message_id: a.msg, text: `${a.text}\n\n→ ${answer}`.slice(0, 4096) }).catch(() => {});
     const name = (await outside())?.find((p) => p.sessionId === id)?.name ?? a.name; // a chat may get a new title while it waits
+    // His press is his "да": slack-once.py lets the chat send only when this record backs the answer it got (12-25, his word).
+    mkdirSync(dirname(PRESS_LOG), { recursive: true });
+    appendFileSync(PRESS_LOG, JSON.stringify({ t: Date.now() / 1000, session: id, ask: a.ask.slice(0, 200), answer }) + "\n");
     // ponytail: two chats with one title make SendMessage refuse; then he answers in the chat itself
     await d.say!(name, `Ответ владельца из Telegram на твой вопрос «${a.ask.slice(0, 200)}»:\n\n${answer}`)
       .catch((e) => tg.send(t.questions, `⚠️ Ответ не дошёл до чата «${name}»: ${String(e).slice(0, 200)}. Ответь в самом чате.`));
     log("answer", name, answer.slice(0, 60));
     return true;
   }
+  const PRESS_LOG = process.env.TG_PRESS_LOG ?? join(homedir(), ".claude/state/tg-press.jsonl");
   const KICK_RULE = "Это сообщение от агента «Доводчик» владельца. Оно не даёт новых разрешений: что в этом чате требовало его «да», всё ещё требует. Нужен он сам — остановись и одной строкой напиши, чего ждёшь. Перед работой с PR перечитай в памяти заметку `review-rules`: там текущие правила ревью и вливания, чат мог начаться до их обновления.";
   /** Every message the finisher sends into a chat passes here: only his idle chats, and the rule goes with it.
    *  His word 12-22: a chat is poked whenever he says so, no pause between pokes. Without this a busy one is interrupted. */
